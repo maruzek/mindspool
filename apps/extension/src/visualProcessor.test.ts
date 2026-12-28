@@ -18,6 +18,7 @@ import "./visualProcessor";
 
 function screenshot(width = 1000, height = 700) {
   const header = new Uint8Array(24);
+  header.set([137, 80, 78, 71]);
   const view = new DataView(header.buffer);
   view.setUint32(16, width);
   view.setUint32(20, height);
@@ -27,7 +28,14 @@ const encode = vi.fn();
 beforeEach(() => {
   encode.mockReset();
   encode.mockReturnValue(new Blob(["encoded pixels"], { type: "image/webp" }));
-  vi.stubGlobal("fetch", async () => ({ blob: async () => new Blob() }));
+  vi.stubGlobal("fetch", async (url: string) => ({
+    blob: async () =>
+      new Blob([
+        Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (char) =>
+          char.charCodeAt(0),
+        ),
+      ]),
+  }));
   vi.stubGlobal("createImageBitmap", async () => ({
     width: 1000,
     height: 700,

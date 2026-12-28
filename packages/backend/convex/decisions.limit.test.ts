@@ -95,7 +95,7 @@ const answers = (ids: string[], inputTokens: number) =>
 describe("daily limit", () => {
   it("reserves on save, and classify at the limit throws and schedules nothing", async () => {
     const { alice, save, fill, usage, scheduled } = await fixture();
-    const first = await save(alice);
+    await save(alice);
     expect((await usage(alice))!.reserved).toBeGreaterThan(0);
     const blocked = await fill(alice);
     const before = await scheduled();
@@ -106,7 +106,6 @@ describe("daily limit", () => {
       }),
     ).rejects.toThrow(/LIMIT_REACHED/);
     expect(await scheduled()).toBe(before);
-    expect(first).toBeDefined();
   });
 
   it("still saves at the limit: failed run, item in the Inbox", async () => {

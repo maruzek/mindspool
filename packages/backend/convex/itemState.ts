@@ -9,6 +9,7 @@ import { internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
+import { brandOf, hostOf } from "../../schema/src/itemDisplay";
 
 /**
  * Pure rules for the denormalized facts that search and filters read. Convex
@@ -22,33 +23,12 @@ export const SEARCH_TEXT_MAX = 8000;
 export const LINK_SEARCH_TEXT_MAX = 1000;
 const INPUT_PREFIX = 512;
 
-// Keep in sync with BRAND_HOSTS in apps/web/src/library/itemDisplay.ts.
-const HOST_KINDS: [SourceKind, string[]][] = [
-  ["x", ["x.com", "twitter.com"]],
-  ["instagram", ["instagram.com"]],
-  ["tiktok", ["tiktok.com"]],
-  ["youtube", ["youtube.com", "youtu.be"]],
-  ["reddit", ["reddit.com", "redd.it"]],
-];
-
-function hostOf(url: string): string | null {
-  try {
-    return new URL(url.trim()).hostname.toLowerCase().replace(/^www\./, "");
-  } catch {
-    return null;
-  }
-}
-
 export function sourceKindOf(item: {
   inputType: "url" | "text";
   originalUrl?: string;
 }): SourceKind {
   if (item.inputType === "text") return "note";
-  const host = item.originalUrl ? hostOf(item.originalUrl) : null;
-  if (!host) return "web";
-  for (const [kind, hosts] of HOST_KINDS)
-    if (hosts.some((h) => host === h || host.endsWith(`.${h}`))) return kind;
-  return "web";
+  return brandOf(hostOf(item.originalUrl)) ?? "web";
 }
 
 interface SearchableItem {

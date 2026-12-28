@@ -73,8 +73,6 @@ export const acknowledgment = v.object({
   revision: v.number(),
   session: v.string(),
   sequence: v.number(),
-  elementKey: v.optional(v.string()),
-  itemId: v.optional(v.id("items")),
 });
 export const receiptFields = {
   ownerId: v.string(),

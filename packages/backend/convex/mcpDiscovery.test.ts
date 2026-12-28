@@ -1627,9 +1627,6 @@ describe("efficiency gates (synthetic fixtures)", () => {
       );
       expect(compact.structuredContent.items).toHaveLength(10);
       const saved = 1 - bytes(compact) / bytes(standard);
-      console.log(
-        `${tool}: standard ${bytes(standard)} B, compact ${bytes(compact)} B, saved ${(saved * 100).toFixed(1)}%`,
-      );
       expect(saved).toBeGreaterThanOrEqual(0.25);
     }
   });
@@ -1683,9 +1680,6 @@ describe("efficiency gates (synthetic fixtures)", () => {
       version: first.structuredContent.content.version,
     });
     const saved = 1 - overhead(next) / overhead(legacy);
-    console.log(
-      `continuation overhead: legacy ${overhead(legacy)} B, efficient ${overhead(next)} B, saved ${(saved * 100).toFixed(1)}%`,
-    );
     expect(saved).toBeGreaterThanOrEqual(0.75);
   });
 
@@ -1718,9 +1712,6 @@ describe("efficiency gates (synthetic fixtures)", () => {
     };
     const legacy = await run(false);
     const efficient = await run(true);
-    console.log(
-      `full read: legacy ${legacy.calls} calls ${legacy.total} B, efficient ${efficient.calls} calls ${efficient.total} B`,
-    );
     expect(efficient.assembled).toBe(text);
     expect(legacy.assembled).toBe(text);
     expect(efficient.calls).toBeLessThanOrEqual(legacy.calls);

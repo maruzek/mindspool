@@ -4,15 +4,8 @@ import { buildClip, ClipTooLargeError } from "../x/buildClip";
 import type { ClipArgs, ClipResult } from "../x/buildClip";
 import { resolvePost } from "../x/resolvePost";
 
-export type ClipPreview = {
-  host: string;
-  title: string;
-  excerpt: string;
-  image?: string;
-};
-
 export type Prepared =
-  | { kind: "ready"; clip: ClipResult; preview: ClipPreview }
+  | { kind: "ready"; clip: ClipResult }
   | { kind: "unsupported" }
   | { kind: "too_large" };
 
@@ -25,18 +18,6 @@ export type Outcome =
 
 export const SAVE_TIMEOUT_MS = 15_000;
 
-export function previewOf(args: ClipArgs): ClipPreview {
-  const text = args.extractedText?.trim() ?? "";
-  const first = args.imageAssets?.find((asset) => asset.kind === "external");
-  const image = first?.kind === "external" ? first.url : undefined;
-  return {
-    host: "x.com",
-    title: args.sourceMetadata?.title ?? args.originalInput,
-    excerpt: text.length > 280 ? `${text.slice(0, 280)}…` : text,
-    ...(image ? { image } : {}),
-  };
-}
-
 /** Turns shared text into the clip to save: parses the link and fetches the post. */
 export async function prepareClip(
   shared: string,
@@ -47,7 +28,7 @@ export async function prepareClip(
   const post = await resolvePost(parsed.ref, deps);
   try {
     const clip = buildClip(parsed.ref, post);
-    return { kind: "ready", clip, preview: previewOf(clip.args) };
+    return { kind: "ready", clip };
   } catch (error) {
     if (error instanceof ClipTooLargeError) return { kind: "too_large" };
     throw error;

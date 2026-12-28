@@ -16,15 +16,6 @@ import { urlKey } from "../../schema/src/links";
 const isTweet = (item: Doc<"items">) =>
   (item.sourceKind ?? sourceKindOf(item)) === "x";
 
-/** Shared extraction is also used before a new capture enters ordinary processing. */
-export async function extractTweetLinks(
-  ctx: MutationCtx,
-  itemId: Id<"items">,
-  previousText?: string,
-) {
-  return extractTweetResources(ctx, itemId, insertCapture, previousText);
-}
-
 const STATUS =
   /^https:\/\/(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,25})$/;
 const FETCH_TIMEOUT_MS = 8000;
@@ -104,9 +95,10 @@ async function finalizeTweet(
     await ctx.db.patch(itemId, { extractedText: text, updatedAt: Date.now() });
     await refreshItemState(ctx, itemId);
   }
-  const created = await extractTweetLinks(
+  const created = await extractTweetResources(
     ctx,
     itemId,
+    insertCapture,
     grew ? (previous ?? "") : undefined,
   );
   await promotePendingTweet(ctx, itemId);
@@ -169,7 +161,7 @@ export const backfill = internalMutation({
           await changeLinkedItemStats(ctx, item.ownerId, patch.fromItemId, 1);
         updated++;
       } else {
-        updated += await extractTweetLinks(ctx, item._id);
+        updated += await extractTweetResources(ctx, item._id, insertCapture);
       }
     }
     if (!page.isDone)

@@ -14,7 +14,6 @@ import { BrandMark } from "./BrandMark";
 import { ItemDetailScreen } from "./ItemDetailScreen";
 import { ItemRow } from "./ItemRow";
 import { useLibraryItems } from "./useLibraryItems";
-import type { PreviewItem } from "./types";
 
 function Notice({ children }: { children: string }) {
   return (

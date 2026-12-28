@@ -1,7 +1,7 @@
 import type { Infer } from "convex/values";
 import { z } from "zod";
 import { renderRedditCapture } from "../../../../schema/src/reddit";
-import { urlKey } from "../../../../schema/src/links";
+import { trimLink, urlKey } from "../../../../schema/src/links";
 import { MAX_TOOL_BYTES, toolBytes, McpToolError } from "../tools";
 import type { itemDetail } from "../../validators";
 
@@ -105,31 +105,6 @@ export function linksOf(
     if (truncated) break;
   }
   return { links, linksTruncated: truncated };
-}
-
-/** One balance pass and one trailing scan keep untrusted punctuation linear. */
-function trimLink(raw: string) {
-  let parentheses = 0;
-  let brackets = 0;
-  for (const char of raw) {
-    if (char === ")") parentheses++;
-    else if (char === "(") parentheses--;
-    else if (char === "]") brackets++;
-    else if (char === "[") brackets--;
-  }
-  let end = raw.length;
-  while (end > 0) {
-    const char = raw[end - 1]!;
-    if (".,;:!?…*".includes(char)) end--;
-    else if (char === ")" && parentheses > 0) {
-      parentheses--;
-      end--;
-    } else if (char === "]" && brackets > 0) {
-      brackets--;
-      end--;
-    } else break;
-  }
-  return raw.slice(0, end);
 }
 
 /** Pure boundary mapping; offsets use JavaScript character indices for exact reassembly. */

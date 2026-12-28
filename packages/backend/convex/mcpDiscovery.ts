@@ -505,6 +505,55 @@ async function linkedRows(ctx: QueryCtx, itemId: Id<"items">, ownerId: string) {
     .take(21);
 }
 
+async function loadItemLabels(
+  ctx: QueryCtx,
+  ownerId: string,
+  itemId: Id<"items">,
+) {
+  const links = await ctx.db
+    .query("itemLabels")
+    .withIndex("by_owner_item_decision", (q) =>
+      q
+        .eq("ownerId", ownerId)
+        .eq("itemId", itemId)
+        .eq("manualDecision", "include"),
+    )
+    .take(101);
+  const labels = await Promise.all(
+    links.slice(0, 100).map(async (link) => {
+      const label = await ctx.db.get(link.labelId);
+      if (!label || label.ownerId !== ownerId) return null;
+      return {
+        id: label._id,
+        name: label.name,
+        ...(link.unsure ? { suggested: true as const } : {}),
+      };
+    }),
+  );
+  return {
+    labels: labels.filter((label) => label !== null),
+    labelsTruncated: links.length > 100,
+  };
+}
+
+function linkedItemsOf(children: Doc<"items">[]) {
+  if (!children.length) return {};
+  return {
+    linkedItems: children.slice(0, 20).map((child) => ({
+      itemId: child._id,
+      url: child.originalUrl ?? child.originalInput,
+      ...(child.sourceMetadata?.title
+        ? { title: child.sourceMetadata.title.slice(0, 512) }
+        : {}),
+      ...(snippetOf(child.extractedText)
+        ? { snippet: snippetOf(child.extractedText) }
+        : {}),
+      enrichment: child.enrichmentStatus,
+    })),
+    linkedItemsTruncated: children.length > 20,
+  };
+}
+
 export const getItem = internalQuery({
   args: { ownerId: v.string(), itemId: v.string() },
   returns: v.object({
@@ -518,46 +567,16 @@ export const getItem = internalQuery({
     const item = await itemDetailFor(ctx, ownerId, itemId);
     if (!item) throw notFound();
     const children = await linkedRows(ctx, item._id, ownerId);
-    const links = await ctx.db
-      .query("itemLabels")
-      .withIndex("by_owner_item_decision", (q) =>
-        q
-          .eq("ownerId", ownerId)
-          .eq("itemId", item._id)
-          .eq("manualDecision", "include"),
-      )
-      .take(101);
-    const labels = await Promise.all(
-      links.slice(0, 100).map(async (link) => {
-        const label = await ctx.db.get(link.labelId);
-        if (!label || label.ownerId !== ownerId) return null;
-        return {
-          id: label._id,
-          name: label.name,
-          ...(link.unsure ? { suggested: true as const } : {}),
-        };
-      }),
+    const { labels, labelsTruncated } = await loadItemLabels(
+      ctx,
+      ownerId,
+      item._id,
     );
     return {
       ...item,
-      ...(children.length
-        ? {
-            linkedItems: children.slice(0, 20).map((child) => ({
-              itemId: child._id,
-              url: child.originalUrl ?? child.originalInput,
-              ...(child.sourceMetadata?.title
-                ? { title: child.sourceMetadata.title.slice(0, 512) }
-                : {}),
-              ...(snippetOf(child.extractedText)
-                ? { snippet: snippetOf(child.extractedText) }
-                : {}),
-              enrichment: child.enrichmentStatus,
-            })),
-            linkedItemsTruncated: children.length > 20,
-          }
-        : {}),
-      labels: labels.filter((label) => label !== null),
-      labelsTruncated: links.length > 100,
+      ...linkedItemsOf(children),
+      labels,
+      labelsTruncated,
     };
   },
 });
@@ -593,28 +612,6 @@ export const readItem = internalQuery({
     if (!item || item.ownerId !== ownerId || !isNormalItem(item))
       throw notFound();
     const children = resources ? await linkedRows(ctx, item._id, ownerId) : [];
-    const links = context
-      ? await ctx.db
-          .query("itemLabels")
-          .withIndex("by_owner_item_decision", (q) =>
-            q
-              .eq("ownerId", ownerId)
-              .eq("itemId", item._id)
-              .eq("manualDecision", "include"),
-          )
-          .take(101)
-      : [];
-    const labels = await Promise.all(
-      links.slice(0, 100).map(async (link) => {
-        const label = await ctx.db.get(link.labelId);
-        if (!label || label.ownerId !== ownerId) return null;
-        return {
-          id: label._id,
-          name: label.name,
-          ...(link.unsure ? { suggested: true as const } : {}),
-        };
-      }),
-    );
     return {
       _id: item._id,
       _creationTime: item._creationTime,
@@ -628,28 +625,8 @@ export const readItem = internalQuery({
       ...(item.extractedText ? { extractedText: item.extractedText } : {}),
       ...(item.redditCapture ? { redditCapture: item.redditCapture } : {}),
       ...(resources ? await fromPost(ctx, ownerId, item) : {}),
-      ...(children.length
-        ? {
-            linkedItems: children.slice(0, 20).map((child) => ({
-              itemId: child._id,
-              url: child.originalUrl ?? child.originalInput,
-              ...(child.sourceMetadata?.title
-                ? { title: child.sourceMetadata.title.slice(0, 512) }
-                : {}),
-              ...(snippetOf(child.extractedText)
-                ? { snippet: snippetOf(child.extractedText) }
-                : {}),
-              enrichment: child.enrichmentStatus,
-            })),
-            linkedItemsTruncated: children.length > 20,
-          }
-        : {}),
-      ...(context
-        ? {
-            labels: labels.filter((label) => label !== null),
-            labelsTruncated: links.length > 100,
-          }
-        : {}),
+      ...linkedItemsOf(children),
+      ...(context ? await loadItemLabels(ctx, ownerId, item._id) : {}),
     };
   },
 });

@@ -165,7 +165,6 @@ export class BoardSession {
     this.history.clear();
     this.queue = [];
     this.remote = undefined;
-    if (revision > this.revision) this.history.clear();
     this.base = layout;
     this.revision = revision;
     this.emit("saved");

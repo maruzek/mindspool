@@ -17,14 +17,8 @@ import {
   redditExtractedText,
   validateRedditItemSize,
 } from "./redditCaptureModel";
-import { startDecisionOrFail } from "./decisions";
 import { imageUrls } from "./itemImages";
-import {
-  adjustStats,
-  isUnsureLink,
-  refreshItemState,
-  sourceKindOf,
-} from "./itemState";
+import { adjustStats, isUnsureLink, refreshItemState } from "./itemState";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   asset,
@@ -38,8 +32,6 @@ import {
   paginationOptsValidator,
   sourceKind,
   sourceMetadata,
-  validateCapture,
-  validateClipContent,
   validatePagination,
   validateSearchQuery,
 } from "./validators";
