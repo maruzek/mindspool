@@ -7,7 +7,9 @@ import { requireOwner } from "./auth";
 import { requireLive, result } from "./visualCaptureState";
 
 /** Check the stream itself; a missing or false Content-Length is not a limit. */
-export async function readVisualBody(request: Request): Promise<Uint8Array> {
+export async function readVisualBody(
+  request: Request,
+): Promise<Uint8Array<ArrayBuffer>> {
   if (Number(request.headers.get("Content-Length")) > VISUAL_LIMITS.bytes)
     throw new Error("too_large");
   const reader = request.body?.getReader();
@@ -59,10 +61,10 @@ export const uploadVisual = httpAction(async (ctx, request) => {
     await requireOwner(ctx);
     const id = new URL(request.url).searchParams.get("captureId");
     if (!id) return Response.json({ error: "not_found" }, { status: 404 });
-    captureId = id as Id<"visualCaptures">;
     const capture = await ctx.runQuery(internal.visualCaptureState.inspect, {
-      captureId,
+      captureId: id,
     });
+    captureId = capture._id;
     if (!["complete", "verified"].includes(capture.state)) requireLive(capture);
     const bytes = await readVisualBody(request);
     const contentType = rasterContentType(bytes);
@@ -70,9 +72,7 @@ export const uploadVisual = httpAction(async (ctx, request) => {
       request.headers.get("Content-Type")?.split(";")[0]?.trim() !== contentType
     )
       throw new Error("unsupported_image");
-    const hash = new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)),
-    );
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     const digest = Array.from(hash, (byte) =>
       byte.toString(16).padStart(2, "0"),
     ).join("");
@@ -89,7 +89,7 @@ export const uploadVisual = httpAction(async (ctx, request) => {
     );
     attemptId = lease.attemptId;
     const storageId = await ctx.storage.store(
-      new Blob([new Uint8Array(bytes)], {
+      new Blob([bytes], {
         type: `${contentType}; mindspool-attempt=${lease.nonce}`,
       }),
     );

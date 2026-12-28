@@ -21,7 +21,7 @@ import {
 } from "./decisionProvider";
 import type { ClefProvider } from "./decisionProvider";
 import { linkSearchFields, refreshItemState } from "./itemState";
-import { finishRun } from "./processingRuns";
+import { cancelPendingJob, finishRun } from "./processingRuns";
 
 export const clefProvider = v.union(v.literal("clef"), v.literal("clef-flash"));
 /** Labels scanned per run; the 64 most recent of these are asked about. */
@@ -96,6 +96,7 @@ async function begin(
     }
   }
   let runId: Id<"processingRuns"> | undefined;
+  let expireJobId: Id<"_scheduled_functions"> | undefined;
   try {
     runId = await insertRun(ctx, item, provider, counts, {
       ...(reservedNeurons !== undefined && { reservedNeurons }),
@@ -105,15 +106,22 @@ async function begin(
       itemId: item._id,
       provider,
     });
-    await ctx.scheduler.runAfter(RUN_EXPIRY_MS, internal.decisions.expire, {
-      runId,
-      itemId: item._id,
-    });
+    expireJobId = await ctx.scheduler.runAfter(
+      RUN_EXPIRY_MS,
+      internal.decisions.expire,
+      {
+        runId,
+        itemId: item._id,
+      },
+    );
+    await ctx.db.patch(runId, { expireJobId });
     await refreshItemState(ctx, item._id);
     return runId;
   } catch (error) {
     // Callers may swallow this (saving never fails), and a caught error does not
     // roll back earlier writes, so undo the hold and the half-started run here.
+    if (expireJobId !== undefined)
+      await cancelPendingJob(ctx, expireJobId).catch(() => undefined);
     if (runId !== undefined) await ctx.db.delete(runId);
     if (reservedNeurons !== undefined)
       await release(ctx, item.ownerId, utcDay(Date.now()), reservedNeurons);

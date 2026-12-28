@@ -10,7 +10,9 @@ import { ConvexError, v } from "convex/values";
 export async function decodeRaster(bytes: Uint8Array) {
   if (!bytes.length || bytes.byteLength > VISUAL_LIMITS.bytes)
     throw new Error("too_large");
-  const buffer = Buffer.from(bytes);
+  const buffer = Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   // libvips can expose an APNG's static PNG fallback without reporting pages.
   if (
     buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
@@ -30,7 +32,7 @@ export async function decodeRaster(bytes: Uint8Array) {
     buffer[20]! & 2
   )
     throw new Error("invalid_image");
-  const image = sharp(Buffer.from(bytes), {
+  const image = sharp(buffer, {
     animated: true,
     limitInputPixels: VISUAL_LIMITS.pixels,
     failOn: "warning",

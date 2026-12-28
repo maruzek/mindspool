@@ -456,6 +456,70 @@ describe("Keep (confirm) and attribution", () => {
     expect((await preview()).labels[0]?.unsure).toBeUndefined();
   });
 
+  it("restoreSuggestion validates confidence and model and preserves the unsure invariant", async () => {
+    const { t, alice, itemId, labelId } = await modelLabel();
+    await alice.mutation(api.itemLabels.remove, { itemId, labelId });
+    for (const confidence of [Number.NaN, Number.POSITIVE_INFINITY, -0.1, 1.1])
+      await expect(
+        alice.mutation(api.itemLabels.restoreSuggestion, {
+          itemId,
+          labelId,
+          confidence,
+          provider: "clef",
+          model: "clef",
+        }),
+      ).rejects.toThrow("Invalid input");
+    for (const model of ["", "   ", "m".repeat(129)])
+      await expect(
+        alice.mutation(api.itemLabels.restoreSuggestion, {
+          itemId,
+          labelId,
+          confidence: 0.55,
+          provider: "clef",
+          model,
+        }),
+      ).rejects.toThrow("Invalid input");
+
+    // Restoring with confident score sets unsure: false and does not mark item needsReview.
+    await alice.mutation(api.itemLabels.restoreSuggestion, {
+      itemId,
+      labelId,
+      confidence: 0.9,
+      provider: "clef",
+      model: "clef",
+    });
+    const link = await t.run((ctx) => ctx.db.query("itemLabels").first());
+    expect(link).toMatchObject({
+      manualDecision: "include",
+      origin: "model",
+      confidence: 0.9,
+      unsure: false,
+    });
+    expect(await alice.query(api.items.get, { id: itemId })).toMatchObject({
+      needsReview: false,
+    });
+
+    // Undoing Keep on a confident model label keeps unsure: false.
+    await alice.mutation(api.itemLabels.confirm, { itemId, labelId });
+    await alice.mutation(api.itemLabels.restoreSuggestion, {
+      itemId,
+      labelId,
+      confidence: 0.9,
+      provider: "clef",
+      model: "clef",
+    });
+    expect(
+      await t.run((ctx) => ctx.db.query("itemLabels").first()),
+    ).toMatchObject({
+      origin: "model",
+      confidence: 0.9,
+      unsure: false,
+    });
+    expect(await alice.query(api.items.get, { id: itemId })).toMatchObject({
+      needsReview: false,
+    });
+  });
+
   it("Keep is a no-op for manual rows and Not found for foreign ids", async () => {
     const { alice, bob, itemId, secondLabelId, labelId, foreignItemId, list } =
       await modelLabel();

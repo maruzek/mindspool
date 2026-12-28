@@ -33,3 +33,46 @@ it("releases an unsettled decision hold when a source is deleted before cleanup 
     vi.useRealTimers();
   }
 });
+
+it("purges tweetLinkReceipts in bounded batches when a tweet source is deleted", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
+  try {
+    const t = convexTest(schema, modules);
+    const a = t.withIdentity({ subject: "alice" });
+    const tweetId = await a.mutation(api.items.create, {
+      inputType: "url",
+      originalInput: "https://x.com/someone/status/10",
+      extractedText: "Links: https://example.org/a https://example.org/b",
+      captureSource: "extension",
+      captureKey: "x:10",
+    });
+    const otherTweetId = await a.mutation(api.items.create, {
+      inputType: "url",
+      originalInput: "https://x.com/someone/status/11",
+      extractedText: "Keep: https://example.org/c",
+      captureSource: "extension",
+      captureKey: "x:11",
+    });
+    const ownerId = (await a.query(api.identity.current, {})).ownerId;
+    // Seed extra receipts so deletion exercises more than one DELETE_BATCH (100).
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 105; i++)
+        await ctx.db.insert("tweetLinkReceipts", {
+          ownerId,
+          tweetId,
+          urlKey: `example.org/extra-${i}`,
+        });
+    });
+    await a.mutation(api.items.remove, { id: tweetId });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const remaining = await t.run((ctx) =>
+      ctx.db.query("tweetLinkReceipts").collect(),
+    );
+    expect(remaining.filter((r) => r.tweetId === tweetId)).toEqual([]);
+    expect(remaining.filter((r) => r.tweetId === otherTweetId)).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

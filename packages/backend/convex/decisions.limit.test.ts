@@ -153,6 +153,9 @@ describe("daily limit", () => {
     const done = (await runsOf(alice, itemId))[0]!;
     expect(done.status).toBe("succeeded");
     expect(done).not.toHaveProperty("reservedNeurons");
+    expect(done).not.toHaveProperty("expireJobId");
+    const expireJob = await t.run((ctx) => ctx.db.system.get(run.expireJobId!));
+    expect(expireJob?.state.kind).toBe("canceled");
   });
 
   it("a failed run releases the hold and spends nothing", async () => {
@@ -173,6 +176,8 @@ describe("daily limit", () => {
     expect((await runsOf(alice, itemId))[0]).toMatchObject({
       status: "failed",
     });
+    const expireJob = await t.run((ctx) => ctx.db.system.get(run.expireJobId!));
+    expect(expireJob?.state.kind).toBe("canceled");
   });
 
   it("settling twice counts once", async () => {

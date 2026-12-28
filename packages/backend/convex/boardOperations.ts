@@ -370,6 +370,10 @@ export const apply = mutation({
         updatedAt: Date.now(),
       });
     if (receipt) await ctx.db.delete(receipt._id);
+    const hadReceipt =
+      (await ctx.db.query("boardReceipts").withIndex("by_expiry").first()) !==
+      null;
+    const ttlMs = 7 * 86400000;
     await ctx.db.insert("boardReceipts", {
       ownerId: board.ownerId,
       boardId: board._id,
@@ -377,13 +381,14 @@ export const apply = mutation({
       sequence: args.sequence,
       fingerprint,
       acknowledgment: ack,
-      expiresAt: Date.now() + 7 * 86400000,
+      expiresAt: Date.now() + ttlMs,
     });
-    await ctx.scheduler.runAfter(
-      7 * 86400000,
-      internal.boardOperations.purgeReceipts,
-      {},
-    );
+    if (!hadReceipt)
+      await ctx.scheduler.runAfter(
+        ttlMs,
+        internal.boardOperations.purgeReceipts,
+        {},
+      );
     return ack;
   },
 });
@@ -391,14 +396,27 @@ export const purgeReceipts = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
+    const now = Date.now();
     const rows = await ctx.db
       .query("boardReceipts")
-      .withIndex("by_expiry", (q) => q.lte("expiresAt", Date.now()))
+      .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
       .take(100);
     for (const row of rows) await ctx.db.delete(row._id);
-    if (rows.length === 100)
+    if (rows.length === 100) {
       await ctx.scheduler.runAfter(
         0,
+        internal.boardOperations.purgeReceipts,
+        {},
+      );
+      return null;
+    }
+    const next = await ctx.db
+      .query("boardReceipts")
+      .withIndex("by_expiry")
+      .first();
+    if (next)
+      await ctx.scheduler.runAfter(
+        Math.max(0, next.expiresAt - now),
         internal.boardOperations.purgeReceipts,
         {},
       );

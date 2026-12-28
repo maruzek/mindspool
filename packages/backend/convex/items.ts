@@ -19,6 +19,7 @@ import {
 } from "./redditCaptureModel";
 import { startDecisionOrFail } from "./decisions";
 import { imageUrls } from "./itemImages";
+import { cancelPendingJob } from "./processingRuns";
 import {
   adjustStats,
   isUnsureLink,
@@ -238,7 +239,7 @@ export const remove = mutation({
   },
 });
 
-/** Deletes one bounded batch of a removed item's links and runs; reschedules itself while rows remain. */
+/** Deletes one bounded batch of a removed item's links, runs, and tweet link receipts; reschedules itself while rows remain. */
 async function purgeHistory(
   ctx: MutationCtx,
   ownerId: string,
@@ -256,9 +257,15 @@ async function purgeHistory(
       q.eq("ownerId", ownerId).eq("itemId", itemId),
     )
     .take(DELETE_BATCH);
+  const receipts = await ctx.db
+    .query("tweetLinkReceipts")
+    .withIndex("by_owner_tweet_url", (q) =>
+      q.eq("ownerId", ownerId).eq("tweetId", itemId),
+    )
+    .take(DELETE_BATCH);
   // Removal may win the race with source cleanup or expiry. Deleting the run
   // consumes its remaining reservation atomically, so later jobs cannot leak it.
-  for (const run of runs)
+  for (const run of runs) {
     if (run.kind === "decision" && run.reservedNeurons !== undefined)
       await release(
         ctx,
@@ -266,8 +273,15 @@ async function purgeHistory(
         utcDay(run._creationTime),
         run.reservedNeurons,
       );
-  for (const row of [...links, ...runs]) await ctx.db.delete(row._id);
-  if (links.length === DELETE_BATCH || runs.length === DELETE_BATCH)
+    await cancelPendingJob(ctx, run.expireJobId);
+  }
+  for (const row of [...links, ...runs, ...receipts])
+    await ctx.db.delete(row._id);
+  if (
+    links.length === DELETE_BATCH ||
+    runs.length === DELETE_BATCH ||
+    receipts.length === DELETE_BATCH
+  )
     await ctx.scheduler.runAfter(0, internal.items.purgeRemovedItem, {
       ownerId,
       itemId,

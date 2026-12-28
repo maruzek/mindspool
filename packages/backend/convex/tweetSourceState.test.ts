@@ -69,7 +69,14 @@ it("converts immediately and drains more than one batch of labels and pending ru
     await t.mutation(convert, { itemId });
     expect(await a.query(api.items.detail, { id: itemId })).toBeNull();
     expect(await a.query(api.items.stats, {})).toMatchObject({ total: 1 });
+    const jobsAfterFirst = await t.run((ctx) =>
+      ctx.db.system.query("_scheduled_functions").collect(),
+    );
     await t.mutation(convert, { itemId });
+    const jobsAfterSecond = await t.run((ctx) =>
+      ctx.db.system.query("_scheduled_functions").collect(),
+    );
+    expect(jobsAfterSecond).toHaveLength(jobsAfterFirst.length);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(
       await t.run((ctx) => ctx.db.query("itemLabels").collect()),
@@ -97,5 +104,34 @@ it("converts immediately and drains more than one batch of labels and pending ru
   } finally {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  }
+});
+
+it("does not schedule cleanup cascades for brand-new link-bearing tweet clips", async () => {
+  vi.useFakeTimers();
+  try {
+    const t = convexTest(schema, modules);
+    const a = t.withIdentity({ subject: "alice" });
+    const itemId = await a.mutation(api.items.create, {
+      inputType: "url",
+      originalInput: "https://x.com/a/status/456",
+      extractedText: "Check https://example.org/tool",
+      captureSource: "extension",
+      captureKey: "x:456",
+    });
+    await t.mutation(internal.tweetLinks.apply, { itemId });
+    await t.mutation(internal.tweetLinks.recover, { itemId });
+    const scheduled = await t.run((ctx) =>
+      ctx.db.system.query("_scheduled_functions").collect(),
+    );
+    expect(
+      scheduled.filter(
+        (job) =>
+          job.name === "boardState:cleanup" ||
+          job.name === "tweetSourceState:cleanup",
+      ),
+    ).toEqual([]);
+  } finally {
+    vi.useRealTimers();
   }
 });

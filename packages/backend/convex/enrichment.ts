@@ -72,26 +72,31 @@ export function isBlockedUrl(raw: string) {
   return false;
 }
 
+const HEAD_END = /<\/head\s*>|<body[\s>]/i;
+
 async function readBody(response: Response) {
   const reader = response.body?.getReader();
   if (!reader) return "";
-  const chunks: Uint8Array[] = [];
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let html = "";
   let size = 0;
-  while (size < MAX_BODY_BYTES) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    size += value.byteLength;
+  try {
+    while (size < MAX_BODY_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const remaining = MAX_BODY_BYTES - size;
+      const chunk =
+        value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      size += chunk.byteLength;
+      const prevLen = html.length;
+      html += decoder.decode(chunk, { stream: true });
+      if (HEAD_END.test(html.slice(Math.max(0, prevLen - 32)))) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
   }
-  await reader.cancel().catch(() => undefined);
-  const bytes = new Uint8Array(Math.min(size, MAX_BODY_BYTES));
-  let offset = 0;
-  for (const chunk of chunks) {
-    const part = chunk.subarray(0, bytes.length - offset);
-    bytes.set(part, offset);
-    offset += part.length;
-  }
-  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  html += decoder.decode();
+  return html;
 }
 
 /**
@@ -170,7 +175,12 @@ export async function startEnrichment(
   });
   const args = { runId, itemId: item._id, thenLabel };
   await ctx.scheduler.runAfter(0, internal.enrichment.run, args);
-  await ctx.scheduler.runAfter(EXPIRY_MS, internal.enrichment.expire, args);
+  const expireJobId = await ctx.scheduler.runAfter(
+    EXPIRY_MS,
+    internal.enrichment.expire,
+    args,
+  );
+  await ctx.db.patch(runId, { expireJobId });
   await refreshItemState(ctx, item._id);
   return runId;
 }
