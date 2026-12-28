@@ -9,12 +9,13 @@ import {
 } from "./_generated/server";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { listLabelItemsPage, searchLabelItemsPage } from "./itemLabels";
+import { listRawLabelItemsPage, searchRawLabelItemsPage } from "./itemLabels";
 import {
   fromPost,
   itemDetailFor,
-  listItemsPage,
-  searchItemsPage,
+  listRawItemsPage,
+  previewItems,
+  searchRawItemsPage,
 } from "./items";
 import {
   clipTitle,
@@ -80,22 +81,31 @@ export const listLabels = internalQuery({
 });
 
 /** Bounded membership hint; stale hidden rows never establish normal membership. */
-async function hasNormalLabelItems(
+export async function hasNormalLabelItems(
   ctx: QueryCtx,
   ownerId: string,
   labelId: Id<"labels">,
 ) {
-  const links = await ctx.db
-    .query("itemLabels")
-    .withIndex("by_owner_role_label_decision", (q) =>
-      q
-        .eq("ownerId", ownerId)
-        .eq("libraryRole", undefined)
-        .eq("labelId", labelId)
-        .eq("manualDecision", "include"),
-    )
-    .take(20);
-  const items = await Promise.all(links.map((link) => ctx.db.get(link.itemId)));
+  const query = () =>
+    ctx.db
+      .query("itemLabels")
+      .withIndex("by_owner_role_label_decision", (q) =>
+        q
+          .eq("ownerId", ownerId)
+          .eq("libraryRole", undefined)
+          .eq("labelId", labelId)
+          .eq("manualDecision", "include"),
+      );
+  const first = await query().take(1);
+  if (first.length === 0) return false;
+  const firstItem = await ctx.db.get(first[0]!.itemId);
+  if (firstItem?.ownerId === ownerId && isNormalItem(firstItem)) return true;
+
+  const links = await query().take(20);
+  if (links.length <= 1) return false;
+  const items = await Promise.all(
+    links.slice(1).map((link) => ctx.db.get(link.itemId)),
+  );
   return items.some((item) => item?.ownerId === ownerId && isNormalItem(item));
 }
 
@@ -150,29 +160,43 @@ const summary = v.object({
   linkedItemCount: v.optional(v.number()),
 });
 
+function attachSnippet(
+  preview: Infer<typeof itemPreview>,
+  item: Doc<"items"> | null,
+  ownerId: string,
+) {
+  if (!item || item.ownerId !== ownerId || !isNormalItem(item))
+    throw notFound();
+  const snippet = snippetOf(item.extractedText);
+  const count = item.linkedItemStats?.count;
+  if (count === undefined)
+    throw new ConvexError({
+      code: "UNAVAILABLE",
+      message: "Resource counts are being prepared; retry shortly",
+    });
+  return {
+    ...preview,
+    ...(snippet ? { snippet } : {}),
+    ...(count ? { linkedItemCount: Math.min(20, count) } : {}),
+  };
+}
+
 export async function withSnippets(
   ctx: QueryCtx,
   previews: Infer<typeof itemPreview>[],
   ownerId: string,
+  items?: Doc<"items">[],
 ) {
+  if (items) {
+    const byId = new Map(items.map((item) => [item._id, item]));
+    return previews.map((preview) =>
+      attachSnippet(preview, byId.get(preview._id) ?? null, ownerId),
+    );
+  }
   return Promise.all(
-    previews.map(async (preview) => {
-      const item = await ctx.db.get(preview._id);
-      if (!item || item.ownerId !== ownerId || !isNormalItem(item))
-        throw notFound();
-      const snippet = snippetOf(item.extractedText);
-      const count = item.linkedItemStats?.count;
-      if (count === undefined)
-        throw new ConvexError({
-          code: "UNAVAILABLE",
-          message: "Resource counts are being prepared; retry shortly",
-        });
-      return {
-        ...preview,
-        ...(snippet ? { snippet } : {}),
-        ...(count ? { linkedItemCount: Math.min(20, count) } : {}),
-      };
-    }),
+    previews.map(async (preview) =>
+      attachSnippet(preview, await ctx.db.get(preview._id), ownerId),
+    ),
   );
 }
 
@@ -193,7 +217,7 @@ type PageArgs = {
 
 // Selection is shared by the standard and compact shapes, so both enumerate
 // exactly the same owned items in the same order.
-async function browsePage(
+export async function browsePage(
   ctx: QueryCtx,
   { ownerId, cursor, limit, ...args }: PageArgs,
 ) {
@@ -202,17 +226,17 @@ async function browsePage(
   const filters = { source: args.source, needsReview: args.needsReview };
   const page = await paginated(cursor, () =>
     label
-      ? listLabelItemsPage(ctx, ownerId, {
+      ? listRawLabelItemsPage(ctx, ownerId, {
           labelId: label._id as Id<"labels">,
           paginationOpts,
           ...filters,
         })
-      : listItemsPage(ctx, ownerId, { paginationOpts, ...filters }),
+      : listRawItemsPage(ctx, ownerId, { paginationOpts, ...filters }),
   );
   return { label, page };
 }
 
-async function searchPage(
+export async function searchPage(
   ctx: QueryCtx,
   { ownerId, cursor, limit, query, ...args }: PageArgs & { query: string },
 ) {
@@ -225,8 +249,11 @@ async function searchPage(
   };
   const page = await paginated(cursor, () =>
     label
-      ? searchLabelItemsPage(ctx, ownerId, { ...options, labelId: label._id })
-      : searchItemsPage(ctx, ownerId, options),
+      ? searchRawLabelItemsPage(ctx, ownerId, {
+          ...options,
+          labelId: label._id,
+        })
+      : searchRawItemsPage(ctx, ownerId, options),
   );
   return { label, page };
 }
@@ -253,9 +280,10 @@ export const browseItems = internalQuery({
   }),
   handler: async (ctx, args) => {
     const { label, page } = await browsePage(ctx, args);
+    const previews = await previewItems(ctx, args.ownerId, page.page);
     return {
       ...(label ? { label: { _id: label._id, name: label.name } } : {}),
-      items: await withSnippets(ctx, page.page, args.ownerId),
+      items: await withSnippets(ctx, previews, args.ownerId, page.page),
       continueCursor: page.continueCursor,
       isDone: page.isDone,
     };
@@ -271,8 +299,9 @@ export const searchItems = internalQuery({
   }),
   handler: async (ctx, args) => {
     const { page } = await searchPage(ctx, args);
+    const previews = await previewItems(ctx, args.ownerId, page.page);
     return {
-      items: await withSnippets(ctx, page.page, args.ownerId),
+      items: await withSnippets(ctx, previews, args.ownerId, page.page),
       continueCursor: page.continueCursor,
       isDone: page.isDone,
     };
@@ -318,22 +347,30 @@ const compactPage = v.object({
 });
 
 /**
- * One owned page row reduced to what choosing needs. Reads the item body (one
- * document, as the standard shape does) and, only when asked, its labels.
+ * One owned page row reduced to what choosing needs. Reuses the already-fetched
+ * item documents and, only when asked, reads their labels.
  */
-async function compactRows(
+export async function compactRows(
   ctx: QueryCtx,
   ownerId: string,
-  previews: Infer<typeof itemPreview>[],
+  items: Doc<"items">[],
   options: {
     label: Doc<"labels"> | null;
     includeLabels: boolean;
     terms?: readonly string[];
   },
 ) {
+  const labelCache = new Map<Id<"labels">, Promise<Doc<"labels"> | null>>();
+  const getLabel = (labelId: Id<"labels">) => {
+    let pending = labelCache.get(labelId);
+    if (!pending) {
+      pending = ctx.db.get(labelId);
+      labelCache.set(labelId, pending);
+    }
+    return pending;
+  };
   return Promise.all(
-    previews.map(async (preview) => {
-      const item = await ctx.db.get(preview._id);
+    items.map(async (item) => {
       if (!item || item.ownerId !== ownerId || !isNormalItem(item))
         throw notFound();
       const count = item.linkedItemStats?.count;
@@ -384,7 +421,13 @@ async function compactRows(
             .unique()
         : null;
       const others = options.includeLabels
-        ? await otherLabels(ctx, ownerId, item._id, options.label?._id)
+        ? await otherLabels(
+            ctx,
+            ownerId,
+            item._id,
+            options.label?._id,
+            getLabel,
+          )
         : undefined;
       return {
         _id: item._id,
@@ -413,6 +456,7 @@ async function otherLabels(
   ownerId: string,
   itemId: Id<"items">,
   exclude: Id<"labels"> | undefined,
+  getLabel: (labelId: Id<"labels">) => Promise<Doc<"labels"> | null>,
 ) {
   const links = await ctx.db
     .query("itemLabels")
@@ -428,7 +472,7 @@ async function otherLabels(
       links
         .filter((link) => link.labelId !== exclude)
         .map(async (link) => {
-          const label = await ctx.db.get(link.labelId);
+          const label = await getLabel(link.labelId);
           return label && label.ownerId === ownerId
             ? {
                 _id: label._id,

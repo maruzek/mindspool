@@ -9,7 +9,14 @@ import { handleMcpRequest } from "./mcp/handler";
 import { productionTools } from "./mcp/registry";
 import { toolBytes } from "./mcp/tools";
 import schema from "./schema";
-import { withSnippets } from "./mcpDiscovery";
+import {
+  browsePage,
+  compactRows,
+  hasNormalLabelItems,
+  searchPage,
+  withSnippets,
+} from "./mcpDiscovery";
+import { previewItems } from "./items";
 import { modules } from "./test.setup";
 
 // These fixtures exercise reads; keep their captured-item jobs from racing later databases.
@@ -1778,4 +1785,196 @@ it("rejects hidden IDs through legacy and efficient MCP reads while retaining re
   expect(labels.labels.find((row) => row._id === labelId)?.hasItems).toBe(
     false,
   );
+});
+
+describe("MCP discovery read efficiency", () => {
+  it("hasNormalLabelItems reads 1 link and 1 item on the fast path, and falls back to 20 when the first row is stale", async () => {
+    const s = await setup();
+    const { ownerId } = await s.alice.query(api.identity.current, {});
+    const fastLabel = await s.label(s.alice, "Fast");
+    for (let i = 0; i < 10; i++)
+      await s.attach(
+        s.alice,
+        await s.save(s.alice, `Fast clip ${i}`),
+        fastLabel,
+      );
+
+    const fastCounts = { queries: 0, gets: 0 };
+    const fastResult = await s.t.run(async (ctx) => {
+      const db = new Proxy(ctx.db, {
+        get(target, key) {
+          if (key === "query")
+            return (...args: unknown[]) => {
+              fastCounts.queries++;
+              return Reflect.apply(target.query, target, args);
+            };
+          if (key === "get")
+            return (...args: unknown[]) => {
+              fastCounts.gets++;
+              return Reflect.apply(target.get, target, args);
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return hasNormalLabelItems({ ...ctx, db }, ownerId, fastLabel);
+    });
+    expect(fastResult).toBe(true);
+    expect(fastCounts).toEqual({ queries: 1, gets: 1 });
+
+    // Stale first link (points to a hidden tweet_source) followed by a normal item.
+    const fallbackLabel = await s.label(s.alice, "Fallback");
+    const stale = await s.save(s.alice, "Stale source");
+    await s.attach(s.alice, stale, fallbackLabel);
+    const live = await s.save(s.alice, "Live clip");
+    await s.attach(s.alice, live, fallbackLabel);
+    await s.t.run((ctx) =>
+      ctx.db.patch(stale, { libraryRole: "tweet_source" }),
+    );
+
+    const fallbackCounts = { queries: 0, gets: 0 };
+    const fallbackResult = await s.t.run(async (ctx) => {
+      const db = new Proxy(ctx.db, {
+        get(target, key) {
+          if (key === "query")
+            return (...args: unknown[]) => {
+              fallbackCounts.queries++;
+              return Reflect.apply(target.query, target, args);
+            };
+          if (key === "get")
+            return (...args: unknown[]) => {
+              fallbackCounts.gets++;
+              return Reflect.apply(target.get, target, args);
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return hasNormalLabelItems({ ...ctx, db }, ownerId, fallbackLabel);
+    });
+    expect(fallbackResult).toBe(true);
+    expect(fallbackCounts).toEqual({ queries: 2, gets: 2 });
+  });
+
+  it("compact browse and search skip previewItems, storage URLs, processingRuns, and redundant item gets", async () => {
+    const s = await setup();
+    const { ownerId } = await s.alice.query(api.identity.current, {});
+    const labelId = await s.label(s.alice, "Design");
+    const storageId = await s.t.run((ctx) =>
+      ctx.storage.store(new Blob(["img"])),
+    );
+    for (let i = 0; i < 5; i++) {
+      const id = await s.save(s.alice, `Compact searchable clip ${i}`);
+      await s.attach(s.alice, id, labelId);
+      await s.t.run((ctx) =>
+        ctx.db.patch(id, {
+          imageAssets: [{ kind: "stored", storageId, purpose: "image" }],
+        }),
+      );
+    }
+
+    const inspect = async (
+      fn: (ctx: any) => Promise<unknown>,
+    ): Promise<{ tables: string[]; gets: number; storageUrls: number }> => {
+      const tables: string[] = [];
+      let gets = 0;
+      let storageUrls = 0;
+      await s.t.run(async (ctx) => {
+        const db = new Proxy(ctx.db, {
+          get(target, key) {
+            if (key === "query")
+              return (table: string) => {
+                tables.push(table);
+                return target.query(table as never);
+              };
+            if (key === "get")
+              return (...args: unknown[]) => {
+                gets++;
+                return Reflect.apply(target.get, target, args);
+              };
+            const value = Reflect.get(target, key);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+        const storage = new Proxy(ctx.storage, {
+          get(target, key) {
+            if (key === "getUrl")
+              return (...args: unknown[]) => {
+                storageUrls++;
+                return Reflect.apply(target.getUrl, target, args);
+              };
+            const value = Reflect.get(target, key);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+        await fn({ ...ctx, db, storage });
+      });
+      return { tables, gets, storageUrls };
+    };
+
+    const browseStats = await inspect(async (ctx) => {
+      const { label, page } = await browsePage(ctx, {
+        ownerId,
+        cursor: null,
+        limit: 10,
+      });
+      const rows = await compactRows(ctx, ownerId, page.page, {
+        label,
+        includeLabels: false,
+      });
+      expect(rows).toHaveLength(5);
+    });
+    expect(browseStats.tables).toEqual(["items"]);
+    expect(browseStats.gets).toBe(0);
+    expect(browseStats.storageUrls).toBe(0);
+
+    const searchStats = await inspect(async (ctx) => {
+      const { label, page } = await searchPage(ctx, {
+        ownerId,
+        query: "searchable",
+        cursor: null,
+        limit: 10,
+      });
+      const rows = await compactRows(ctx, ownerId, page.page, {
+        label,
+        includeLabels: false,
+        terms: ["searchable"],
+      });
+      expect(rows).toHaveLength(5);
+    });
+    expect(searchStats.tables).toEqual(["items"]);
+    expect(searchStats.gets).toBe(0);
+    expect(searchStats.storageUrls).toBe(0);
+
+    // Legacy standard path reuses raw docs in withSnippets without re-getting items.
+    const standardGets = await s.t.run(async (ctx) => {
+      const { page } = await browsePage(ctx, {
+        ownerId,
+        cursor: null,
+        limit: 10,
+      });
+      const previews = await previewItems(ctx, ownerId, page.page);
+      let gets = 0;
+      const db = new Proxy(ctx.db, {
+        get(target, key) {
+          if (key === "get")
+            return (...args: unknown[]) => {
+              gets++;
+              return Reflect.apply(target.get, target, args);
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const rows = await withSnippets(
+        { ...ctx, db },
+        previews,
+        ownerId,
+        page.page,
+      );
+      expect(rows).toHaveLength(5);
+      return gets;
+    });
+    expect(standardGets).toBe(0);
+  });
 });

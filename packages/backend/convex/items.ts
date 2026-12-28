@@ -18,7 +18,7 @@ import {
   validateRedditItemSize,
 } from "./redditCaptureModel";
 import { startDecisionOrFail } from "./decisions";
-import { imageUrls } from "./itemImages";
+import { imageUrls, previewImage } from "./itemImages";
 import {
   adjustStats,
   isUnsureLink,
@@ -315,7 +315,7 @@ type ItemPageArgs = ItemFilters & {
   paginationOpts: Infer<typeof paginationOptsValidator>;
 };
 
-export async function listItemsPage(
+export async function listRawItemsPage(
   ctx: QueryCtx,
   ownerId: string,
   { paginationOpts, source, needsReview, inbox }: ItemPageArgs,
@@ -369,6 +369,20 @@ export async function listItemsPage(
     .paginate(opts);
   return {
     ...page,
+    page: page.page.filter(
+      (item) => item.ownerId === ownerId && isNormalItem(item),
+    ),
+  };
+}
+
+export async function listItemsPage(
+  ctx: QueryCtx,
+  ownerId: string,
+  args: ItemPageArgs,
+) {
+  const page = await listRawItemsPage(ctx, ownerId, args);
+  return {
+    ...page,
     page: await previewItems(ctx, ownerId, page.page),
   };
 }
@@ -385,7 +399,7 @@ export const search = query({
     searchItemsPage(ctx, await requireOwner(ctx), args),
 });
 
-export async function searchItemsPage(
+export async function searchRawItemsPage(
   ctx: QueryCtx,
   ownerId: string,
   {
@@ -411,6 +425,20 @@ export async function searchItemsPage(
       return found;
     })
     .paginate(pageOptions(paginationOpts));
+  return {
+    ...page,
+    page: page.page.filter(
+      (item) => item.ownerId === ownerId && isNormalItem(item),
+    ),
+  };
+}
+
+export async function searchItemsPage(
+  ctx: QueryCtx,
+  ownerId: string,
+  args: ItemPageArgs & { query: string },
+) {
+  const page = await searchRawItemsPage(ctx, ownerId, args);
   return {
     ...page,
     page: await previewItems(ctx, ownerId, page.page),
@@ -480,6 +508,15 @@ export async function previewItems(
   ownerId: string,
   items: Doc<"items">[],
 ) {
+  const labelCache = new Map<Id<"labels">, Promise<Doc<"labels"> | null>>();
+  const getLabel = (labelId: Id<"labels">) => {
+    let pending = labelCache.get(labelId);
+    if (!pending) {
+      pending = ctx.db.get(labelId);
+      labelCache.set(labelId, pending);
+    }
+    return pending;
+  };
   return Promise.all(
     items
       .filter((item) => item.ownerId === ownerId && isNormalItem(item))
@@ -494,25 +531,31 @@ export async function previewItems(
           )
           .take(PREVIEW_LABELS + 1);
         // Unsure labels come first so a row never hides the ones that need a decision.
-        const unsureLinks = await ctx.db
-          .query("itemLabels")
-          .withIndex("by_owner_item_unsure", (q) =>
-            q
-              .eq("ownerId", ownerId)
-              .eq("itemId", item._id)
-              .eq("manualDecision", "include")
-              .eq("unsure", true),
-          )
-          .take(PREVIEW_LABELS + 1);
-        const unsureIds = new Set(unsureLinks.map((link) => link._id));
-        const links = [
-          ...unsureLinks,
-          ...included.filter((link) => !unsureIds.has(link._id)),
-        ];
+        const unsureLinks = item.needsReview
+          ? await ctx.db
+              .query("itemLabels")
+              .withIndex("by_owner_item_unsure", (q) =>
+                q
+                  .eq("ownerId", ownerId)
+                  .eq("itemId", item._id)
+                  .eq("manualDecision", "include")
+                  .eq("unsure", true),
+              )
+              .take(PREVIEW_LABELS + 1)
+          : [];
+        const links = unsureLinks.length
+          ? (() => {
+              const unsureIds = new Set(unsureLinks.map((link) => link._id));
+              return [
+                ...unsureLinks,
+                ...included.filter((link) => !unsureIds.has(link._id)),
+              ];
+            })()
+          : included;
         const found = await Promise.all(
           links.slice(0, PREVIEW_LABELS).map(async (link) => ({
             link,
-            label: await ctx.db.get(link.labelId),
+            label: await getLabel(link.labelId),
           })),
         );
         const labels = found.flatMap(({ link, label }) =>
@@ -534,7 +577,7 @@ export async function previewItems(
             : [],
         );
         const unsureCount = unsureLinks.filter(isUnsureLink).length;
-        const images = await imageUrls(ctx, item, DETAIL_IMAGES);
+        const image = await previewImage(ctx, item, DETAIL_IMAGES);
         // A few recent runs are enough to tell whether labeling is in flight.
         const runs = await ctx.db
           .query("processingRuns")
@@ -550,10 +593,7 @@ export async function previewItems(
           ...previewItem(item),
           labels,
           labelCount: links.length,
-          ...(images[0] && {
-            thumbnailUrl: images[0],
-            imageCount: images.length,
-          }),
+          ...(image ?? {}),
           ...(unsureCount > 0 && { unsureCount }),
           ...(labeling && { labeling }),
         };

@@ -169,17 +169,16 @@ const labelFilterArgs = {
   needsReview: v.optional(v.boolean()),
 };
 
-async function itemsOfLinks(
+async function rawItemsOfLinks(
   ctx: QueryCtx,
   ownerId: string,
   links: Doc<"itemLabels">[],
 ) {
   // A deleted item's links are purged in the background; skip any still left.
   const found = await Promise.all(links.map((link) => ctx.db.get(link.itemId)));
-  const items = found.flatMap((item) =>
+  return found.flatMap((item) =>
     item && item.ownerId === ownerId && isNormalItem(item) ? [item] : [],
   );
-  return previewItems(ctx, ownerId, items);
 }
 
 export const listItemsForLabel = query({
@@ -200,7 +199,7 @@ type LabelPageArgs = {
   needsReview?: boolean;
 };
 
-export async function listLabelItemsPage(
+export async function listRawLabelItemsPage(
   ctx: QueryCtx,
   ownerId: string,
   { labelId, paginationOpts, source, needsReview }: LabelPageArgs,
@@ -251,7 +250,16 @@ export async function listLabelItemsPage(
       numItems: Math.min(paginationOpts.numItems, PREVIEW_PAGE_SIZE),
       maximumRowsRead: PREVIEW_PAGE_SIZE,
     });
-  return { ...page, page: await itemsOfLinks(ctx, ownerId, page.page) };
+  return { ...page, page: await rawItemsOfLinks(ctx, ownerId, page.page) };
+}
+
+export async function listLabelItemsPage(
+  ctx: QueryCtx,
+  ownerId: string,
+  args: LabelPageArgs,
+) {
+  const page = await listRawLabelItemsPage(ctx, ownerId, args);
+  return { ...page, page: await previewItems(ctx, ownerId, page.page) };
 }
 
 /** Full-text search within one label, best match first; filters are equality-only search filters. */
@@ -267,7 +275,7 @@ export const searchItemsForLabel = query({
     searchLabelItemsPage(ctx, await requireOwner(ctx), args),
 });
 
-export async function searchLabelItemsPage(
+export async function searchRawLabelItemsPage(
   ctx: QueryCtx,
   ownerId: string,
   {
@@ -299,7 +307,16 @@ export async function searchLabelItemsPage(
       numItems: Math.min(paginationOpts.numItems, PREVIEW_PAGE_SIZE),
       maximumRowsRead: PREVIEW_PAGE_SIZE,
     });
-  return { ...page, page: await itemsOfLinks(ctx, ownerId, page.page) };
+  return { ...page, page: await rawItemsOfLinks(ctx, ownerId, page.page) };
+}
+
+export async function searchLabelItemsPage(
+  ctx: QueryCtx,
+  ownerId: string,
+  args: LabelPageArgs & { query: string },
+) {
+  const page = await searchRawLabelItemsPage(ctx, ownerId, args);
+  return { ...page, page: await previewItems(ctx, ownerId, page.page) };
 }
 
 // Search the owner's name index before paginating so the picker finds labels
