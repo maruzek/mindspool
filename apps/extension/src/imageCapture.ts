@@ -58,13 +58,23 @@ export function rasterDimensions(bytes: Uint8Array) {
     }
   } else if (bytes.length > 10 && bytes[0] === 255 && bytes[1] === 216) {
     contentType = "image/jpeg";
-    for (let offset = 2; offset + 9 < bytes.length;) {
-      if (bytes[offset] !== 255) break;
+    for (let offset = 2; offset + 1 < bytes.length;) {
+      if (bytes[offset] !== 0xff) break;
       const marker = bytes[offset + 1]!;
-      if (marker === 255) {
+      if (marker === 0xff) {
         offset++;
         continue;
       }
+      if (marker === 0xd9 || marker === 0xda) break;
+      if (
+        marker === 0x00 ||
+        marker === 0x01 ||
+        (marker >= 0xd0 && marker <= 0xd8)
+      ) {
+        offset += 2;
+        continue;
+      }
+      if (offset + 4 > bytes.length) break;
       const length = view.getUint16(offset + 2);
       if (length < 2 || offset + 2 + length > bytes.length) break;
       if (
@@ -72,6 +82,7 @@ export function rasterDimensions(bytes: Uint8Array) {
           192, 193, 194, 195, 197, 198, 199, 201, 202, 203, 205, 206, 207,
         ].includes(marker)
       ) {
+        if (length < 7 || offset + 9 > bytes.length) break;
         height = view.getUint16(offset + 5);
         width = view.getUint16(offset + 7);
         break;

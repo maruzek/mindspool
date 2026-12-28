@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchReddit } from "./injectRedditButton";
+import * as redditComment from "./redditComment";
 import type { ClipResponse, RedditClipRequest } from "./messages";
 
 const posts = readFileSync("src/__fixtures__/reddit/posts.html", "utf8");
@@ -261,5 +262,21 @@ describe("immediate comment Clip controls", () => {
     await flush();
     await vi.advanceTimersByTimeAsync(0);
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("parses each comment at most once per sync pass", async () => {
+    setup();
+    const parseSpy = vi.spyOn(redditComment, "parseRedditComment");
+    const watcher = watchReddit(document, async () => ({
+      ok: true,
+      itemId: "saved",
+    }));
+    stop = watcher;
+    const commentCount = document.querySelectorAll("shreddit-comment").length;
+    expect(parseSpy).toHaveBeenCalledTimes(commentCount);
+    parseSpy.mockClear();
+    watcher.refresh();
+    await flush();
+    expect(parseSpy).toHaveBeenCalledTimes(commentCount);
+    parseSpy.mockRestore();
   });
 });

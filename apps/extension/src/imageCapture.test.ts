@@ -13,6 +13,32 @@ function png(width = 100, height = 80) {
   view.setUint32(20, height);
   return bytes;
 }
+function jpegWithStandaloneMarkers(width = 320, height = 240) {
+  const bytes = new Uint8Array([
+    0xff,
+    0xd8, // SOI
+    0xff,
+    0x01, // TEM standalone marker (no 2-byte length)
+    0xff,
+    0xd0, // RST0 standalone marker (no 2-byte length)
+    0xff,
+    0xc0, // SOF0
+    0x00,
+    0x0b, // length = 11
+    0x08, // sample precision
+    (height >> 8) & 0xff,
+    height & 0xff,
+    (width >> 8) & 0xff,
+    width & 0xff,
+    0x01,
+    0x01,
+    0x11,
+    0x00,
+    0xff,
+    0xd9, // EOI
+  ]);
+  return bytes;
+}
 it("bounds source dimensions before browser decoding", () => {
   expect(rasterDimensions(png())).toMatchObject({
     width: 100,
@@ -23,6 +49,18 @@ it("bounds source dimensions before browser decoding", () => {
   expect(() =>
     rasterDimensions(new TextEncoder().encode('<svg width="999999"/>')),
   ).toThrow("image_unavailable");
+});
+it("parses JPEG dimensions when standalone markers precede SOF0", () => {
+  expect(rasterDimensions(jpegWithStandaloneMarkers(640, 480))).toMatchObject({
+    width: 640,
+    height: 480,
+    contentType: "image/jpeg",
+    isAnimationStill: false,
+  });
+  const noSof = new Uint8Array([
+    0xff, 0xd8, 0xff, 0x01, 0xff, 0xda, 0x00, 0x08, 0x00, 0x00, 0xff, 0xd9,
+  ]);
+  expect(() => rasterDimensions(noSof)).toThrow("image_unavailable");
 });
 it("fetches without credentials and refuses ungranted redirect origins", async () => {
   const requested: string[] = [];

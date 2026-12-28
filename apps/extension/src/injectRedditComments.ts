@@ -65,23 +65,34 @@ export function redditCommentControls(
       timers.clear();
       generation = clips.generation;
     }
+    const parsedCache = new Map<
+      Element,
+      ReturnType<typeof parseRedditComment>
+    >();
     for (const [node, control] of controls) {
-      const parsed = clips.postId && parseRedditComment(node, clips.postId);
       if (
+        !clips.postId ||
         !node.isConnected ||
-        !parsed ||
-        parsed.id !== control.id ||
         control.generation !== clips.generation ||
-        actionRow(node) !== control.row ||
-        control.button.parentNode !== control.row
-      )
+        control.button.parentNode !== control.row ||
+        actionRow(node) !== control.row
+      ) {
         remove(node);
+        continue;
+      }
+      const parsed = parseRedditComment(node, clips.postId);
+      parsedCache.set(node, parsed);
+      if (!parsed || parsed.id !== control.id) remove(node);
     }
     if (!clips.postId) return;
     for (const node of doc.querySelectorAll("shreddit-comment")) {
-      const parsed = parseRedditComment(node, clips.postId);
+      if (controls.has(node)) continue;
       const row = actionRow(node);
-      if (!parsed || !row || controls.has(node)) continue;
+      if (!row) continue;
+      const parsed = parsedCache.has(node)
+        ? parsedCache.get(node)!
+        : parseRedditComment(node, clips.postId);
+      if (!parsed) continue;
       // A framework clone can contain our old DOM without its listeners.
       for (const stale of row.querySelectorAll(`[${mark}="comment-clip"]`))
         stale.remove();

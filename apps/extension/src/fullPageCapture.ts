@@ -188,7 +188,7 @@ export async function fullPageControl(
       element;
       element = walker.nextNode()!, count++
     ) {
-      if (count > 5000) throw new Error("unsupported_page");
+      if (count >= 5000) break;
       if (!(element instanceof HTMLElement)) continue;
       const style = getComputedStyle(element),
         rect = element.getBoundingClientRect();

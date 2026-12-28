@@ -15,12 +15,17 @@ export function readRenderedPage(seed?: string) {
       .replace(/>/g, "&gt;");
   let head = `<title>${escape(document.title.slice(0, 500))}</title>`;
   const allowed =
-    /^(og:(title|description|image|site_name)|twitter:(title|description|image)|description|author|article:author)$/;
+    /^(og:(title|description|image|site_name)|twitter:(title|description|image)|description|author|article:author)$/i;
   for (const element of Array.from(
     document.head.querySelectorAll("meta,link[rel='canonical']"),
   ).slice(0, 128)) {
-    const key =
-      element.getAttribute("property") ?? element.getAttribute("name") ?? "";
+    const key = (
+      element.getAttribute("property") ||
+      element.getAttribute("name") ||
+      ""
+    )
+      .trim()
+      .toLowerCase();
     const part =
       element.tagName === "LINK"
         ? `<link rel="canonical" href="${escape((element.getAttribute("href") ?? "").slice(0, 2048))}">`

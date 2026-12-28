@@ -38,6 +38,17 @@ const phaseText = {
   cancelled: "Capture cancelled.",
   failed: "Capture failed.",
 };
+function isCaptureStatus(value: unknown): value is CaptureStatus {
+  return Boolean(
+    value &&
+    typeof value === "object" &&
+    "state" in value &&
+    String(value.state) in phaseText,
+  );
+}
+function isActivePhase(state: CaptureStatus["state"]) {
+  return ["selecting", "capturing", "encoding", "uploading"].includes(state);
+}
 type Props = {
   auth: "loading" | "signed_in" | "signed_out" | "unconfigured";
   webUrl: string;
@@ -53,10 +64,13 @@ export function CapturePopup({
   const [status, setStatus] = useState<CaptureStatus>({ state: "idle" });
   const [page, setPage] = useState({ title: "Current page", supported: true });
   const [launching, setLaunching] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const launch = useRef(false);
   // Keep one stable transport even when the default function is recreated on render.
   const transport = useRef(send);
   transport.current = send;
+  const active = isActivePhase(status.state);
+  const polling = auth === "signed_in" && (active || cancelling);
   useEffect(() => {
     let live = true;
     void browser.tabs
@@ -74,41 +88,65 @@ export function CapturePopup({
             ),
           });
       });
-    if (auth !== "signed_in")
+    if (auth !== "signed_in") {
+      setCancelling(false);
       return () => {
         live = false;
       };
+    }
+    void (async () => {
+      try {
+        const value = await transport.current({
+          type: "get-visual-capture-status",
+        });
+        if (live && isCaptureStatus(value)) {
+          setStatus(value);
+          if (!isActivePhase(value.state) && !value.retryable)
+            setCancelling(false);
+        }
+      } catch {
+        if (live) {
+          setCancelling(false);
+          setStatus({ state: "failed", error: "network" });
+        }
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [auth]);
+  useEffect(() => {
+    if (!polling) return;
+    let live = true;
     async function refresh() {
       try {
         const value = await transport.current({
           type: "get-visual-capture-status",
         });
-        if (
-          live &&
-          value &&
-          typeof value === "object" &&
-          "state" in value &&
-          String(value.state) in phaseText
-        )
-          setStatus(value as CaptureStatus);
+        if (live && isCaptureStatus(value)) {
+          setStatus(value);
+          if (!isActivePhase(value.state) && !value.retryable)
+            setCancelling(false);
+        }
       } catch {
-        if (live) setStatus({ state: "failed", error: "network" });
+        if (live) {
+          setCancelling(false);
+          setStatus({ state: "failed", error: "network" });
+        }
       }
     }
-    void refresh();
     const timer = setInterval(refresh, 500);
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, [auth]);
-  const busy =
-    launching ||
-    ["selecting", "capturing", "encoding", "uploading"].includes(status.state);
+  }, [polling]);
+  const busy = launching || active;
   async function start(kind: "viewport" | "region" | "full-page") {
     if (launch.current || busy) return;
     launch.current = true;
     setLaunching(true);
+    setCancelling(false);
     try {
       await transport.current({ type: "start-visual-capture", kind });
       setStatus({ state: "capturing", kind });
@@ -235,17 +273,26 @@ export function CapturePopup({
         <Button
           variant="ghost"
           size="sm"
-          onClick={() =>
+          onClick={() => {
+            setCancelling(true);
             void transport
               .current({ type: "cancel-visual-capture" })
-              .catch(() =>
+              .then((value) => {
+                if (isCaptureStatus(value)) {
+                  setStatus(value);
+                  if (!isActivePhase(value.state) && !value.retryable)
+                    setCancelling(false);
+                }
+              })
+              .catch(() => {
+                setCancelling(false);
                 setStatus((current) => ({
                   ...current,
                   state: "failed",
                   error: "network",
-                })),
-              )
-          }
+                }));
+              });
+          }}
         >
           Cancel capture
         </Button>

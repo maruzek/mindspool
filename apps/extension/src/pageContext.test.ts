@@ -25,6 +25,19 @@ it("reads only bounded rendered head metadata and never serializes body input or
   document.title = "Changed SPA title";
   expect(readRenderedPage().title).toBe("Changed SPA title");
 });
+it("captures mixed-case meta tag names and properties case-insensitively", () => {
+  document.head.innerHTML =
+    '<title>Fallback</title><meta name="Description" content="Mixed-case description"><meta property="OG:Title" content="Mixed-case OG title">';
+  const page = readRenderedPage();
+  expect(page.head).toContain('name="description"');
+  expect(page.head).toContain('property="og:title"');
+  expect(pageContext("https://example.com", page.head)).toMatchObject({
+    sourceMetadata: {
+      title: "Mixed-case OG title",
+      description: "Mixed-case description",
+    },
+  });
+});
 it("trims parser output to capture bounds and omits temporary/unsafe URLs", () => {
   const context = pageContext(
     "https://example.com",
