@@ -147,6 +147,16 @@ function mergeEnrichment(
   return patch;
 }
 
+/** Cancels a still-pending scheduled job without touching in-progress or finished jobs. */
+export async function cancelPendingJob(
+  ctx: MutationCtx,
+  jobId: Id<"_scheduled_functions"> | undefined,
+) {
+  if (!jobId) return;
+  const job = await ctx.db.system.get(jobId);
+  if (job?.state.kind === "pending") await ctx.scheduler.cancel(jobId);
+}
+
 /** Shared by `finish` and `decisions.complete`, so both validate identically. */
 export async function finishRun(
   ctx: MutationCtx,
@@ -179,8 +189,10 @@ export async function finishRun(
     await ctx.db.patch(runId, {
       ...result,
       reservedNeurons: undefined,
+      expireJobId: undefined,
       finishedAt: Date.now(),
     });
+    await cancelPendingJob(ctx, run.expireJobId);
     // A failed call never reports usage: give the held neurons back.
     if (run.kind === "decision" && run.reservedNeurons !== undefined)
       await release(
@@ -220,7 +232,12 @@ export async function finishRun(
         if (asset.kind === "stored") invalid();
       }
     }
-    await ctx.db.patch(runId, { ...record, finishedAt: Date.now() });
+    await ctx.db.patch(runId, {
+      ...record,
+      expireJobId: undefined,
+      finishedAt: Date.now(),
+    });
+    await cancelPendingJob(ctx, run.expireJobId);
     if (content && item.pendingEnrichmentRunId === runId)
       await ctx.db.patch(itemId, mergeEnrichment(item, content));
   }

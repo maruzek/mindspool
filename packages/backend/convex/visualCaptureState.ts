@@ -51,13 +51,17 @@ export async function closeAttempt(
   }
 }
 export const inspect = internalQuery({
-  args: { captureId: v.id("visualCaptures") },
+  args: { captureId: v.string() },
   returns: v.object({
     _id: v.id("visualCaptures"),
     _creationTime: v.number(),
     ...visualCaptureFields,
   }),
-  handler: (ctx, { captureId }) => ownedCapture(ctx, captureId),
+  handler: async (ctx, { captureId }) => {
+    const ownerId = await requireOwner(ctx);
+    const id = ctx.db.normalizeId("visualCaptures", captureId);
+    return requireOwned(id ? await ctx.db.get(id) : null, ownerId);
+  },
 });
 export const claimUpload = internalMutation({
   args: { captureId: v.id("visualCaptures"), digest: v.string() },

@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { isBlockedUrl } from "./enrichment";
+import { fetchPage, isBlockedUrl } from "./enrichment";
 import schema from "./schema";
 import { modules } from "./test.setup";
 
@@ -231,6 +231,65 @@ describe("enrichment.run", () => {
     );
     await runEnrichment();
     expect(await item()).toMatchObject({ enrichmentStatus: "failed" });
+  });
+
+  it("stops streaming once </head> or <body> is reached without reading body chunks", async () => {
+    const encoder = new TextEncoder();
+    const chunks = [
+      encoder.encode("<!doctype html><html><head><title>Fast</title></HE"),
+      encoder.encode("AD><body><p>start</p>"),
+      ...Array.from({ length: 20 }, () =>
+        encoder.encode("x".repeat(16 * 1024)),
+      ),
+    ];
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          const next = chunks[pulls++];
+          if (next) controller.enqueue(next);
+          else controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    mockFetch(
+      () =>
+        new Response(stream, {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+    );
+    const { html: body } = await fetchPage("https://example.com/large");
+    expect(pulls).toBe(2);
+    expect(body).toContain("<title>Fast</title>");
+    expect(body.length).toBeLessThan(200);
+  });
+
+  it("cancels the scheduled expiry timer when enrichment finishes or the item is deleted", async () => {
+    const { t, itemId, runs, runEnrichment } = await fixture();
+    const pending = (await runs()).find((r) => r.kind === "enrichment")!;
+    expect(pending.expireJobId).toBeDefined();
+    mockFetch(() => html(page));
+    await runEnrichment();
+    const expireJob = await t.run((ctx) =>
+      ctx.db.system.get(pending.expireJobId!),
+    );
+    expect(expireJob?.state.kind).toBe("canceled");
+    const done = (await runs()).find((r) => r._id === pending._id)!;
+    expect(done.expireJobId).toBeUndefined();
+
+    // Deleting a pending item also cancels its enrichment expiry timer.
+    const second = await fixture("https://example.com/delete-me");
+    const pending2 = (await second.runs()).find(
+      (r) => r.kind === "enrichment",
+    )!;
+    await second.alice.mutation(api.items.remove, { id: second.itemId });
+    const job2 = await second.t.run((ctx) =>
+      ctx.db.system.get(pending2.expireJobId!),
+    );
+    expect(job2?.state.kind).toBe("canceled");
+    expect(itemId).toBeDefined();
   });
 });
 

@@ -1,14 +1,15 @@
 import { isNormalItem } from "./itemVisibility";
 import { decideMembership } from "./libraryWriters";
 import { paginationResultValidator } from "convex/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Infer } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireOwned, requireOwner } from "./auth";
+import { UNSURE_THRESHOLD } from "./decisionProvider";
 import { PREVIEW_PAGE_SIZE, previewItems } from "./items";
-import { linkSearchFields, refreshItemState } from "./itemState";
+import { isUnsureLink, linkSearchFields, refreshItemState } from "./itemState";
 import {
   itemLabelFields,
   itemPreview,
@@ -95,6 +96,16 @@ export const restoreSuggestion = mutation({
     const item = requireOwned(await ctx.db.get(itemId), ownerId);
     requireOwned(isNormalItem(item) ? item : null, ownerId);
     requireOwned(await ctx.db.get(labelId), ownerId);
+    if (
+      !Number.isFinite(confidence) ||
+      confidence < 0 ||
+      confidence > 1 ||
+      (model !== undefined && (!model.trim() || model.length > 128))
+    )
+      throw new ConvexError({
+        code: "INVALID_INPUT",
+        message: "Invalid input",
+      });
     const link = await ctx.db
       .query("itemLabels")
       .withIndex("by_owner_pair", (q) =>
@@ -111,10 +122,13 @@ export const restoreSuggestion = mutation({
         confidence,
         confirmedAt: undefined,
         ...linkSearchFields(item),
-        unsure: true,
+        unsure: confidence < UNSURE_THRESHOLD,
       });
     else if (link?.origin === "model" && link.confirmedAt !== undefined)
-      await ctx.db.patch(link._id, { confirmedAt: undefined, unsure: true });
+      await ctx.db.patch(link._id, {
+        confirmedAt: undefined,
+        unsure: isUnsureLink({ ...link, confirmedAt: undefined }),
+      });
     else return null;
     await refreshItemState(ctx, itemId);
     return null;

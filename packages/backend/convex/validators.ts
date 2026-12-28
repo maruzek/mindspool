@@ -348,6 +348,8 @@ export const runFields = {
   reservedNeurons: v.optional(v.number()),
   /** Actual usage recorded once, including a provider result arriving after cancellation. */
   actualInputTokens: v.optional(v.number()),
+  /** Scheduled expiry timer to cancel once the run finishes or is removed. */
+  expireJobId: v.optional(v.id("_scheduled_functions")),
   finishedAt: v.optional(v.number()),
 };
 export const runDoc = v.object({

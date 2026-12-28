@@ -63,6 +63,12 @@ describe("bounded raster ingestion", () => {
     expect((await t.fetch(path, { method: "POST", body: "x" })).status).toBe(
       401,
     );
+    const malformed = await alice.fetch(
+      "/visual-captures/upload?captureId=not-an-id",
+      { method: "POST", body: "x" },
+    );
+    expect(malformed.status).toBe(404);
+    expect(await malformed.json()).toEqual({ error: "not_found" });
     expect(
       (
         await t
@@ -206,8 +212,11 @@ describe("bounded raster ingestion", () => {
       })
         .toFormat(format)
         .toBuffer();
-      expect(rasterContentType(bytes)).toBe(`image/${format}`);
-      expect(await decodeRaster(bytes)).toMatchObject({
+      const padded = new Uint8Array(bytes.length + 12);
+      padded.set(bytes, 7);
+      const view = padded.subarray(7, 7 + bytes.length);
+      expect(rasterContentType(view)).toBe(`image/${format}`);
+      expect(await decodeRaster(view)).toMatchObject({
         width: 31,
         height: 23,
         contentType: `image/${format}`,

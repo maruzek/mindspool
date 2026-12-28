@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { modules } from "./test.setup";
@@ -387,4 +387,78 @@ it("keeps one item's layout independent across labels and refuses expired stale 
   await expect(a.mutation(api.boardOperations.apply, request)).rejects.toThrow(
     "changed",
   );
+});
+
+it("deduplicates purgeReceipts scheduling across edits and reschedules until all receipts expire", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-10-01T00:00:00Z"));
+  try {
+    const { t, a, board } = await setup();
+    const purgeJobs = () =>
+      t.run(async (ctx) =>
+        (await ctx.db.system.query("_scheduled_functions").collect()).filter(
+          (job) => job.name === "boardOperations:purgeReceipts",
+        ),
+      );
+    // First edit schedules one purgeReceipts job; subsequent edits schedule none.
+    await a.mutation(api.boardOperations.apply, {
+      boardId: board._id,
+      expectedRevision: 0,
+      session: "dedupe",
+      sequence: 1,
+      operations: [
+        {
+          type: "set",
+          key: "h1",
+          data: { type: "heading", text: "One", x: 0, y: 0, width: 200 },
+        },
+      ],
+    });
+    expect(await purgeJobs()).toHaveLength(1);
+
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    await a.mutation(api.boardOperations.apply, {
+      boardId: board._id,
+      expectedRevision: 1,
+      session: "dedupe",
+      sequence: 2,
+      operations: [
+        {
+          type: "set",
+          key: "h2",
+          data: { type: "heading", text: "Two", x: 0, y: 80, width: 200 },
+        },
+      ],
+    });
+    await a.mutation(api.boardOperations.apply, {
+      boardId: board._id,
+      expectedRevision: 2,
+      session: "dedupe",
+      sequence: 3,
+      operations: [
+        {
+          type: "set",
+          key: "h3",
+          data: { type: "heading", text: "Three", x: 0, y: 160, width: 200 },
+        },
+      ],
+    });
+    expect(await purgeJobs()).toHaveLength(1);
+
+    // At 7 days, the first receipt expires and purgeReceipts reschedules once for the later receipts.
+    await vi.advanceTimersByTimeAsync(7 * 86400000 - 60 * 60 * 1000);
+    expect(
+      await t.run((ctx) => ctx.db.query("boardReceipts").collect()),
+    ).toHaveLength(2);
+    expect(await purgeJobs()).toHaveLength(2);
+
+    // One hour later, the remaining receipts are purged and no further purge is scheduled.
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(
+      await t.run((ctx) => ctx.db.query("boardReceipts").collect()),
+    ).toEqual([]);
+    expect(await purgeJobs()).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
