@@ -172,18 +172,30 @@ export function watchReddit(
   const observe = (root: Node) => {
     const observer = new MutationObserver((records) => {
       if (
-        records.some(
-          (record) =>
-            !(
-              record.target instanceof Element &&
-              record.target.closest(`[${MARK}]`)
-            ) &&
-            (record.type === "attributes" ||
-              record.removedNodes.length > 0 ||
-              [...record.addedNodes].some(
-                (node) => !(node instanceof Element && node.hasAttribute(MARK)),
-              )),
-        )
+        records.some((record) => {
+          if (
+            record.target instanceof Element &&
+            record.target.closest(`[${MARK}]`)
+          )
+            return false;
+          if (record.type === "attributes") {
+            if (!(record.target instanceof Element)) return false;
+            if (
+              record.target.closest("shreddit-post,shreddit-comment") ||
+              record.target.getRootNode() instanceof ShadowRoot
+            )
+              return true;
+            return Boolean(
+              record.target.querySelector("shreddit-post,shreddit-comment"),
+            );
+          }
+          return (
+            record.removedNodes.length > 0 ||
+            [...record.addedNodes].some(
+              (node) => !(node instanceof Element && node.hasAttribute(MARK)),
+            )
+          );
+        })
       )
         schedule();
     });
@@ -204,8 +216,6 @@ export function watchReddit(
         "aria-hidden",
         "open",
         "blurred",
-        "class",
-        "style",
       ],
     });
     return observer;
@@ -214,9 +224,18 @@ export function watchReddit(
     const route = redditIdentityFromUrl(
       doc.defaultView?.location.pathname ?? "",
     );
-    const detail = [
-      ...doc.querySelectorAll('shreddit-post[view-context="CommentsPage"]'),
-    ].find((post) => parseRedditPost(post)?.id === route?.postId);
+    const parsedPosts = new Map<Element, ReturnType<typeof parseRedditPost>>();
+    const parsePost = (post: Element) => {
+      if (parsedPosts.has(post)) return parsedPosts.get(post)!;
+      const parsed = parseRedditPost(post);
+      parsedPosts.set(post, parsed);
+      return parsed;
+    };
+    const detail = route
+      ? [
+          ...doc.querySelectorAll('shreddit-post[view-context="CommentsPage"]'),
+        ].find((post) => parsePost(post)?.id === route.postId)
+      : undefined;
     const generation = clips.generation;
     const closed = [...states].some(
       ([post, state]) =>
@@ -256,8 +275,16 @@ export function watchReddit(
       if (post.shadowRoot && !roots.has(post.shadowRoot))
         roots.set(post.shadowRoot, observe(post.shadowRoot));
       const parent = target(post);
-      const parsed = parseRedditPost(post);
-      if (!parent || !parsed) continue;
+      if (!parent) continue;
+      const existing = states.get(post);
+      if (
+        existing &&
+        existing.control?.wrapper.parentNode === parent &&
+        existing.control.wrapper.isConnected
+      )
+        continue;
+      const parsed = parsePost(post);
+      if (!parsed) continue;
       // Framework transitions can temporarily render the same detail post twice.
       // Only the chosen active detail node owns its visit's DOM control.
       if (
@@ -266,7 +293,7 @@ export function watchReddit(
         post !== detail
       )
         continue;
-      let state = states.get(post);
+      let state = existing;
       if (!state) {
         const isDetail =
           post.getAttribute("view-context") === "CommentsPage" &&
@@ -282,11 +309,6 @@ export function watchReddit(
         if (isDetail) detailState = state;
         states.set(post, state);
       }
-      if (
-        state.control?.wrapper.parentNode === parent &&
-        state.control.wrapper.isConnected
-      )
-        continue;
       removeControl(state);
       makeControl(post, state, parent);
     }

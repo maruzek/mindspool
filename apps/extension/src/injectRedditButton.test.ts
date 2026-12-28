@@ -270,4 +270,21 @@ describe("Reddit Clip controls", () => {
     expect(button(duplicate)).toBeTruthy();
     history.replaceState(null, "", "/");
   });
+
+  it("ignores irrelevant class and style mutations without rescanning posts", async () => {
+    const post = load();
+    stop = watchReddit(document, ok);
+    await flush();
+    const query = vi.spyOn(post.shadowRoot!, "querySelector");
+    const unrelated = document.createElement("div");
+    document.body.append(unrelated);
+    await flush();
+    query.mockClear();
+    unrelated.className = "hover-active";
+    unrelated.style.opacity = "0.5";
+    post.className = "theme-dark";
+    post.setAttribute("style", "--offset: 12px");
+    await flush();
+    expect(query).not.toHaveBeenCalled();
+  });
 });

@@ -106,3 +106,55 @@ it("retries a saved intent without starting a new capture", async () => {
     ),
   ).toBe(false);
 });
+it("does not poll while idle or saved and stops polling once an active capture finishes", async () => {
+  vi.useFakeTimers();
+  try {
+    const idleSend = vi.fn(async (_request: VisualCaptureRequest) => ({
+      state: "idle",
+    }));
+    await render("signed_in", idleSend);
+    expect(idleSend).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    expect(idleSend).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+
+    const savedSend = vi.fn(async (_request: VisualCaptureRequest) => ({
+      state: "saved",
+      itemId: "item-1",
+    }));
+    await render("signed_in", savedSend);
+    expect(savedSend).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    expect(savedSend).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+
+    let pollCount = 0;
+    const activeSend = vi.fn(async (_request: VisualCaptureRequest) => {
+      pollCount++;
+      return pollCount >= 3
+        ? { state: "saved", itemId: "item-2" }
+        : { state: "uploading" };
+    });
+    await render("signed_in", activeSend);
+    expect(activeSend).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(activeSend).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(activeSend).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toContain("Saved to your library");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    expect(activeSend).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

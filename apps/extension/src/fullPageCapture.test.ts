@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   captureFullPage,
+  fullPageControl,
   planTiles,
   type FullPageCommand,
 } from "./fullPageCapture";
@@ -72,4 +73,35 @@ it("restores on failure and refuses infinite extent growth", async () => {
     captureFullPage(growing.page, "capture", growing.deps),
   ).rejects.toThrow();
   expect(growing.state()).toEqual({ restored: true, shots: 0 });
+});
+it("starts capture cleanly on pages with more than 5,000 DOM elements", async () => {
+  const scope = globalThis as typeof globalThis & {
+    __mindspoolDocumentId?: string;
+  };
+  scope.__mindspoolDocumentId = "large-doc";
+  document.body.innerHTML = "<div></div>".repeat(5_050);
+  const styleSpy = vi.spyOn(globalThis, "getComputedStyle").mockReturnValue({
+    position: "static",
+    overflowY: "visible",
+  } as CSSStyleDeclaration);
+  const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  try {
+    const measurement = await fullPageControl({
+      type: "start",
+      token: "large-capture",
+      documentId: "large-doc",
+    });
+    expect(measurement.documentId).toBe("large-doc");
+    expect(styleSpy).toHaveBeenCalledTimes(5000);
+  } finally {
+    await fullPageControl({
+      type: "restore",
+      token: "large-capture",
+      documentId: "large-doc",
+    });
+    styleSpy.mockRestore();
+    scrollSpy.mockRestore();
+    document.body.innerHTML = "";
+    delete scope.__mindspoolDocumentId;
+  }
 });
