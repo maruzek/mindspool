@@ -41,8 +41,7 @@ export default defineSchema({
     .index("by_state_expiry", ["state", "expiresAt"]),
   mcpConnections: defineTable(mcpConnectionFields)
     .index("by_owner_client", ["ownerId", "clientId"])
-    .index("by_owner", ["ownerId"])
-    .index("by_subject", ["subject"]),
+    .index("by_owner", ["ownerId"]),
   mcpRateBuckets: defineTable(mcpRateBucketFields)
     .index("by_scope_key_window", ["scope", "key", "windowStart"])
     .index("by_expiry", ["expiresAt"]),
@@ -78,11 +77,6 @@ export default defineSchema({
     .index("by_owner_url_key", ["ownerId", "urlKey"])
     .index("by_owner_from", ["ownerId", "fromItemId"])
     .index("by_owner_role_from", ["ownerId", "libraryRole", "fromItemId"])
-    .index("by_owner_source", ["ownerId", "sourceKind"])
-    .index("by_owner_review", ["ownerId", "needsReview"])
-    .index("by_owner_review_source", ["ownerId", "needsReview", "sourceKind"])
-    .index("by_owner_inbox", ["ownerId", "inbox"])
-    .index("by_owner_inbox_source", ["ownerId", "inbox", "sourceKind"])
     .index("by_owner_role", ["ownerId", "libraryRole"])
     .index("by_owner_role_source", ["ownerId", "libraryRole", "sourceKind"])
     .index("by_owner_role_review", ["ownerId", "libraryRole", "needsReview"])
@@ -115,32 +109,12 @@ export default defineSchema({
   ]),
   itemLabels: defineTable(itemLabelFields)
     .index("by_owner_item_decision", ["ownerId", "itemId", "manualDecision"])
-    .index("by_owner_label_decision", ["ownerId", "labelId", "manualDecision"])
     .index("by_owner_pair", ["ownerId", "itemId", "labelId"])
     .index("by_owner_item_unsure", [
       "ownerId",
       "itemId",
       "manualDecision",
       "unsure",
-    ])
-    .index("by_owner_label_source", [
-      "ownerId",
-      "labelId",
-      "manualDecision",
-      "sourceKind",
-    ])
-    .index("by_owner_label_unsure", [
-      "ownerId",
-      "labelId",
-      "manualDecision",
-      "unsure",
-    ])
-    .index("by_owner_label_unsure_source", [
-      "ownerId",
-      "labelId",
-      "manualDecision",
-      "unsure",
-      "sourceKind",
     ])
     .index("by_owner_role_label_decision", [
       "ownerId",

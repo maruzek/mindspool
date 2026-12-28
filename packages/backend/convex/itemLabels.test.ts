@@ -63,9 +63,10 @@ describe("item-label membership", () => {
     const range = await t.run((ctx) =>
       ctx.db
         .query("itemLabels")
-        .withIndex("by_owner_label_decision", (q) =>
+        .withIndex("by_owner_role_label_decision", (q) =>
           q
             .eq("ownerId", identity.ownerId)
+            .eq("libraryRole", undefined)
             .eq("labelId", labelId)
             .eq("manualDecision", "include"),
         )

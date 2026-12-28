@@ -5,9 +5,9 @@ import { readMcpConfig } from "./mcp/config";
 import { ownerIdForMcpSubject } from "./mcp/auth";
 
 const BATCH = 100;
-const RETENTION_MARGIN = 15 * 60 * 1000;
+const RETENTION_MARGIN = 75 * 60 * 1000;
 
-/** Five-minute sweeps plus a fifteen-minute margin keep events below seven days. */
+/** Hourly sweeps plus a 75-minute margin keep events below seven days. */
 export const cleanupExpired = internalMutation({
   args: {},
   returns: v.object({ deleted: v.number() }),
