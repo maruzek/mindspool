@@ -1,7 +1,8 @@
 import { convexTest } from "convex-test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { previewImage } from "./itemImages";
 import schema from "./schema";
 import { modules } from "./test.setup";
 
@@ -108,5 +109,116 @@ describe("item images", () => {
     );
     expect((await detail())?.images).toHaveLength(10);
     expect((await preview())?.imageCount).toBe(10);
+  });
+
+  it("signs only the first stored image URL while counting up to ten", async () => {
+    const { t, id } = await setup([]);
+    const storageIds = await t.run((ctx) =>
+      Promise.all(
+        Array.from({ length: 12 }, (_, i) =>
+          ctx.storage.store(new Blob([`img-${i}`])),
+        ),
+      ),
+    );
+    await t.run((ctx) =>
+      ctx.db.patch(id as Id<"items">, {
+        imageAssets: storageIds.map((storageId) => ({
+          kind: "stored" as const,
+          storageId,
+          purpose: "image" as const,
+        })),
+      }),
+    );
+    const getUrl = vi.fn();
+    const result = await t.run(async (ctx) => {
+      const item = (await ctx.db.get(id as Id<"items">))!;
+      const storage = new Proxy(ctx.storage, {
+        get(target, key) {
+          if (key === "getUrl")
+            return async (storageId: Id<"_storage">) => {
+              getUrl(storageId);
+              return target.getUrl(storageId);
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return previewImage({ ...ctx, storage }, item, 10);
+    });
+    expect(getUrl).toHaveBeenCalledTimes(1);
+    expect(getUrl).toHaveBeenCalledWith(storageIds[0]);
+    expect(result).toMatchObject({
+      thumbnailUrl: expect.stringMatching(/^https?:\/\//),
+      imageCount: 10,
+    });
+  });
+
+  it("skips missing stored blobs before the first valid image and drops them from imageCount", async () => {
+    const { t, id, preview } = await setup([]);
+    const [missingId, validId] = await t.run(async (ctx) => {
+      const first = await ctx.storage.store(new Blob(["gone"]));
+      const second = await ctx.storage.store(new Blob(["kept"]));
+      await ctx.storage.delete(first);
+      return [first, second] as const;
+    });
+    await t.run((ctx) =>
+      ctx.db.patch(id as Id<"items">, {
+        imageAssets: [
+          { kind: "stored", storageId: missingId, purpose: "image" },
+          { kind: "stored", storageId: validId, purpose: "image" },
+        ],
+      }),
+    );
+    expect(await preview()).toMatchObject({
+      thumbnailUrl: expect.stringMatching(/^https?:\/\//),
+      imageCount: 1,
+    });
+
+    await t.run((ctx) =>
+      ctx.db.patch(id as Id<"items">, {
+        imageAssets: [
+          { kind: "stored", storageId: missingId, purpose: "image" },
+        ],
+      }),
+    );
+    const row = await preview();
+    expect(row).not.toHaveProperty("thumbnailUrl");
+    expect(row).not.toHaveProperty("imageCount");
+  });
+
+  it("avoids storage.getUrl entirely when an external image comes first", async () => {
+    const { t, id } = await setup([]);
+    const storageId = await t.run((ctx) =>
+      ctx.storage.store(new Blob(["stored"])),
+    );
+    await t.run((ctx) =>
+      ctx.db.patch(id as Id<"items">, {
+        imageAssets: [
+          image("https://a.test/first.jpg"),
+          { kind: "stored", storageId, purpose: "image" },
+        ],
+      }),
+    );
+    const getUrl = vi.fn();
+    const result = await t.run(async (ctx) => {
+      const item = (await ctx.db.get(id as Id<"items">))!;
+      const storage = new Proxy(ctx.storage, {
+        get(target, key) {
+          if (key === "getUrl")
+            return async (sid: Id<"_storage">) => {
+              getUrl(sid);
+              return target.getUrl(sid);
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return previewImage({ ...ctx, storage }, item, 10);
+    });
+    expect(getUrl).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      thumbnailUrl: "https://a.test/first.jpg",
+      imageCount: 2,
+    });
   });
 });

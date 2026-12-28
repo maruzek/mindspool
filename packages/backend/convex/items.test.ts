@@ -1,8 +1,9 @@
 import { convexTest } from "convex-test";
 import type { TestConvex } from "convex-test";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import { previewItems } from "./items";
 import schema from "./schema";
 import { modules } from "./test.setup";
 
@@ -680,5 +681,144 @@ describe("items.create with extracted content", () => {
     expect(item.imageAssets).toEqual([]);
     expect(item).not.toHaveProperty("extractedText");
     expect(item).not.toHaveProperty("sourceMetadata");
+  });
+});
+
+describe("previewItems read efficiency", () => {
+  it("skips by_owner_item_unsure when !needsReview, deduplicates label gets, and signs only one stored image per item", async () => {
+    const t = convexTest(schema, modules);
+    const alice = t.withIdentity({ subject: "alice" });
+    const sharedA = await alice.mutation(api.labels.create, { name: "Alpha" });
+    const sharedB = await alice.mutation(api.labels.create, { name: "Beta" });
+    const unsureLabel = await alice.mutation(api.labels.create, {
+      name: "Unsure",
+    });
+
+    const itemIds: Id<"items">[] = [];
+    for (let i = 0; i < 4; i++) {
+      const id = await alice.mutation(api.items.create, {
+        ...capture,
+        inputType: "text",
+        originalInput: `Item ${i}`,
+        captureKey: `perf-${i}`,
+      });
+      await alice.mutation(api.itemLabels.attach, {
+        itemId: id,
+        labelId: sharedA,
+      });
+      await alice.mutation(api.itemLabels.attach, {
+        itemId: id,
+        labelId: sharedB,
+      });
+      itemIds.push(id);
+    }
+
+    // Add 3 stored images to item 0 and make item 3 need review.
+    const storageIds = await t.run((ctx) =>
+      Promise.all([
+        ctx.storage.store(new Blob(["1"])),
+        ctx.storage.store(new Blob(["2"])),
+        ctx.storage.store(new Blob(["3"])),
+      ]),
+    );
+    await t.run((ctx) =>
+      ctx.db.patch(itemIds[0]!, {
+        imageAssets: storageIds.map((storageId) => ({
+          kind: "stored" as const,
+          storageId,
+          purpose: "image" as const,
+        })),
+      }),
+    );
+    const runId = await t.mutation(internal.processingRuns.start, {
+      itemId: itemIds[3]!,
+      kind: "decision",
+      provider: "clef-flash",
+      model: "clef-flash",
+      modality: "text",
+      questionVersion: "v1",
+    });
+    await t.mutation(internal.decisions.complete, {
+      runId,
+      itemId: itemIds[3]!,
+      suggestions: [{ labelId: unsureLabel, confidence: 0.5 }],
+    });
+
+    const { ownerId } = await alice.query(api.identity.current, {});
+    const labelGets: string[] = [];
+    const unsureQueries: number[] = [];
+    let storageUrlCalls = 0;
+
+    const previews = await t.run(async (ctx) => {
+      const docs = (
+        await Promise.all(itemIds.map((id) => ctx.db.get(id)))
+      ).filter((doc): doc is Doc<"items"> => doc !== null);
+
+      const db = new Proxy(ctx.db, {
+        get(target, key) {
+          if (key === "get")
+            return async (id: Id<"labels"> | Id<"items">) => {
+              if (id === sharedA || id === sharedB || id === unsureLabel)
+                labelGets.push(id);
+              return target.get(id);
+            };
+          if (key === "query")
+            return (table: "itemLabels" | "processingRuns" | "items") => {
+              const q = target.query(table);
+              return new Proxy(q, {
+                get(qTarget, qKey) {
+                  if (qKey === "withIndex")
+                    return (indexName: string, ...rest: unknown[]) => {
+                      if (indexName === "by_owner_item_unsure")
+                        unsureQueries.push(1);
+                      return Reflect.apply(qTarget.withIndex, qTarget, [
+                        indexName,
+                        ...rest,
+                      ]);
+                    };
+                  const v = Reflect.get(qTarget, qKey);
+                  return typeof v === "function" ? v.bind(qTarget) : v;
+                },
+              });
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+
+      const storage = new Proxy(ctx.storage, {
+        get(target, key) {
+          if (key === "getUrl")
+            return async (sid: Id<"_storage">) => {
+              storageUrlCalls++;
+              return target.getUrl(sid);
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+
+      return previewItems({ ...ctx, db, storage }, ownerId, docs);
+    });
+
+    expect(previews).toHaveLength(4);
+    // Only item 3 has needsReview=true, so by_owner_item_unsure ran once instead of 4 times.
+    expect(unsureQueries).toHaveLength(1);
+    // 4 items share sharedA & sharedB (plus item 3 has unsureLabel) -> 3 unique label gets, not 9.
+    expect(labelGets).toHaveLength(3);
+    expect(new Set(labelGets)).toEqual(
+      new Set([sharedA, sharedB, unsureLabel]),
+    );
+    // Item 0 has 3 stored images -> only 1 storage.getUrl call, imageCount is still 3.
+    expect(storageUrlCalls).toBe(1);
+    expect(previews[0]).toMatchObject({
+      thumbnailUrl: expect.stringMatching(/^https?:\/\//),
+      imageCount: 3,
+    });
+    expect(previews[3]?.unsureCount).toBe(1);
+    expect(previews[3]?.labels[0]).toMatchObject({
+      _id: unsureLabel,
+      unsure: true,
+    });
   });
 });
