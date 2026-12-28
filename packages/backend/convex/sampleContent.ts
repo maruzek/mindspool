@@ -1,18 +1,5 @@
 export const sampleRubrics = {
-  questionVersion: "sample-label-membership-v1",
-  rubricVersion: "sample-library-v1",
-  labels: [
-    {
-      name: "Research",
-      guideline:
-        "Useful source material to revisit when learning or investigating a topic.",
-    },
-    {
-      name: "Ideas",
-      guideline:
-        "An observation, proposal, or visual inspiration that could lead to something new.",
-    },
-  ],
+  labels: [{ name: "Research" }, { name: "Ideas" }],
 };
 
 export const examples = [

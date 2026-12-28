@@ -5,7 +5,6 @@ export const MIN_TWEET_LINKS = 1;
 const MAX_LINK_LENGTH = 2048;
 
 const LINK = /https?:\/\/[^\s"'<>`]+/gi;
-const TRAILING = /[.,;:!?…'"*]+$/;
 /** The tweet itself, its media pages, profiles and unexpanded short links. */
 const SKIPPED_HOSTS = ["x.com", "twitter.com", "t.co"];
 const TRACKING = /^(utm_.*|fbclid|gclid|mc_cid|mc_eid|ref_src|igshid|si)$/i;
@@ -46,18 +45,28 @@ export function urlKey(raw: string): string | null {
 }
 
 /** Trailing punctuation that ends the sentence, and a closing bracket the link never opened. */
-function trimLink(link: string) {
-  let out = link;
-  for (;;) {
-    const next = out.replace(TRAILING, "");
-    const close = next.at(-1);
-    const open = close === ")" ? "(" : close === "]" ? "[" : undefined;
-    const unbalanced =
-      open !== undefined && next.split(close!).length > next.split(open).length;
-    const trimmed = unbalanced ? next.slice(0, -1) : next;
-    if (trimmed === out) return out;
-    out = trimmed;
+export function trimLink(raw: string) {
+  let parentheses = 0;
+  let brackets = 0;
+  for (const char of raw) {
+    if (char === ")") parentheses++;
+    else if (char === "(") parentheses--;
+    else if (char === "]") brackets++;
+    else if (char === "[") brackets--;
   }
+  let end = raw.length;
+  while (end > 0) {
+    const char = raw[end - 1]!;
+    if (".,;:!?…'\"*".includes(char)) end--;
+    else if (char === ")" && parentheses > 0) {
+      parentheses--;
+      end--;
+    } else if (char === "]" && brackets > 0) {
+      brackets--;
+      end--;
+    } else break;
+  }
+  return raw.slice(0, end);
 }
 
 function skipped(url: URL) {

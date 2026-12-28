@@ -9,26 +9,6 @@ import {
   type ProcessorRequest,
 } from "./visualCapture";
 
-function pngDimensions(dataUrl: string) {
-  if (!dataUrl.startsWith("data:image/png;base64,"))
-    throw new Error("image_unavailable");
-  const header = Uint8Array.from(atob(dataUrl.slice(22, 66)), (char) =>
-    char.charCodeAt(0),
-  );
-  if (header.length < 24) throw new Error("image_unavailable");
-  const view = new DataView(header.buffer);
-  const width = view.getUint32(16),
-    height = view.getUint32(20);
-  if (
-    !width ||
-    !height ||
-    width > VISUAL_LIMITS.edge ||
-    height > VISUAL_LIMITS.edge ||
-    width * height > VISUAL_LIMITS.pixels
-  )
-    throw new Error("too_large");
-  return { width, height };
-}
 function dataUrl(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -60,9 +40,11 @@ async function processVisual(
     };
   } else {
     const blob = await (await fetch(request.dataUrl)).blob();
-    const dimensions = request.sourceImage
-      ? rasterDimensions(new Uint8Array(await blob.arrayBuffer()))
-      : pngDimensions(request.dataUrl);
+    const dimensions = rasterDimensions(
+      new Uint8Array(await blob.arrayBuffer()),
+    );
+    if (!request.sourceImage && dimensions.contentType !== "image/png")
+      throw new Error("image_unavailable");
     const decoded = await createImageBitmap(blob);
     bitmap = decoded;
     ({ width, height } = request.sourceImage ? decoded : dimensions);

@@ -38,7 +38,6 @@ import type * as mcp_auth from "../mcp/auth.js";
 import type * as mcp_config from "../mcp/config.js";
 import type * as mcp_discovery from "../mcp/discovery.js";
 import type * as mcp_handler from "../mcp/handler.js";
-import type * as mcp_proof from "../mcp/proof.js";
 import type * as mcp_registry from "../mcp/registry.js";
 import type * as mcp_tools from "../mcp/tools.js";
 import type * as mcp_tools_excerpt from "../mcp/tools/excerpt.js";
@@ -106,7 +105,6 @@ declare const fullApi: ApiFromModules<{
   "mcp/config": typeof mcp_config;
   "mcp/discovery": typeof mcp_discovery;
   "mcp/handler": typeof mcp_handler;
-  "mcp/proof": typeof mcp_proof;
   "mcp/registry": typeof mcp_registry;
   "mcp/tools": typeof mcp_tools;
   "mcp/tools/excerpt": typeof mcp_tools_excerpt;

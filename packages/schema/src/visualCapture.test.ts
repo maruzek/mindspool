@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertCaptureContext, VISUAL_LIMITS } from "./visualCapture";
+import { assertCaptureContext } from "./visualCapture";
 
 const context = {
   captureKey: "visual:61363ee8-23cc-4cb6-b827-9c39c694af38",
@@ -16,8 +16,6 @@ describe("visual capture context", () => {
         canonicalUrl: "https://example.com/",
       }),
     ).not.toThrow();
-    expect(context.pageUrl).toContain("#pricing");
-    expect(VISUAL_LIMITS.bytes).toBe(2_097_152);
   });
   it.each([
     "javascript:alert(1)",

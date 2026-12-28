@@ -23,7 +23,7 @@ const clip: ClipResult = {
 describe("prepareClip", () => {
   const shared = "https://x.com/NASA/status/2108662426606395572?s=20";
 
-  it("builds a clip and preview from a shared post", async () => {
+  it("builds a clip from a shared post", async () => {
     const prepared = await prepareClip(shared, {
       fetch: fakeFetch({ fx: [200, "fx-photo.json"] }),
     });
@@ -31,10 +31,10 @@ describe("prepareClip", () => {
     if (prepared.kind !== "ready") return;
     expect(prepared.clip.linkOnly).toBe(false);
     expect(prepared.clip.args.captureSource).toBe("mobile");
-    expect(prepared.preview).toMatchObject({
-      host: "x.com",
-      title: "NASA (@NASA)",
-      image: "https://pbs.twimg.com/media/HUN5TRIXQAAuu31.jpg?name=large",
+    expect(prepared.clip.args.sourceMetadata?.title).toBe("NASA (@NASA)");
+    expect(prepared.clip.args.imageAssets?.[0]).toMatchObject({
+      kind: "external",
+      url: "https://pbs.twimg.com/media/HUN5TRIXQAAuu31.jpg?name=large",
     });
   });
 
@@ -42,8 +42,12 @@ describe("prepareClip", () => {
     const prepared = await prepareClip(shared, { fetch: fakeFetch({}) });
     expect(prepared).toMatchObject({
       kind: "ready",
-      clip: { linkOnly: true },
-      preview: { title: "https://x.com/NASA/status/2108662426606395572" },
+      clip: {
+        linkOnly: true,
+        args: {
+          originalInput: "https://x.com/NASA/status/2108662426606395572",
+        },
+      },
     });
   });
 
