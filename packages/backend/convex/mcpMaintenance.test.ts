@@ -47,13 +47,13 @@ it("cleans at most 100 rows per transaction, drains continuations, and retains t
         connectionId: connection,
         durationMs: 1,
         outcome: "ok",
-        expiresAt: now + 10 * 60000,
+        expiresAt: now + 60 * 60000,
       });
     await ctx.db.insert("mcpDiagnostics", {
       requestId: "keep",
       durationMs: 1,
       outcome: "ok",
-      expiresAt: now + 30 * 60000,
+      expiresAt: now + 90 * 60000,
     });
     for (let i = 0; i < 30; i++)
       await ctx.db.insert("mcpRateBuckets", {
