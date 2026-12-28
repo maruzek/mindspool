@@ -100,3 +100,90 @@ it("owns endpoints, rejects reversed duplicates, persists settings and cleans in
     ).page,
   ).toHaveLength(0);
 });
+
+it("filters all incident edges consistently when a shared hub endpoint becomes invalid", async () => {
+  const a = convexTest(schema, modules).withIdentity({ subject: "alice" });
+  const labelId = await a.mutation(api.labels.create, { name: "Hub" });
+  const board = await a.mutation(api.boards.open, { labelId });
+  const ids = [];
+  for (let i = 0; i < 4; i++)
+    ids.push(
+      await a.mutation(api.items.create, {
+        inputType: "text",
+        originalInput: `Node ${i}`,
+        captureKey: `hub-${i}`,
+        captureSource: "web",
+      }),
+    );
+  await a.mutation(api.boardOperations.apply, {
+    boardId: board._id,
+    expectedRevision: 0,
+    session: "hub",
+    sequence: 1,
+    operations: ids.map((itemId, i) => ({
+      type: "place" as const,
+      key: `n${i}`,
+      itemId,
+      x: 100 * i,
+      y: 0,
+    })),
+  });
+  await a.mutation(api.boardOperations.apply, {
+    boardId: board._id,
+    expectedRevision: 1,
+    session: "hub",
+    sequence: 2,
+    operations: [
+      {
+        type: "edge",
+        key: "e1",
+        data: {
+          source: "n0",
+          target: "n1",
+          arrows: "none",
+          label: "",
+          color: "ink",
+        },
+      },
+      {
+        type: "edge",
+        key: "e2",
+        data: {
+          source: "n0",
+          target: "n2",
+          arrows: "end",
+          label: "",
+          color: "ink",
+        },
+      },
+      {
+        type: "edge",
+        key: "e3",
+        data: {
+          source: "n2",
+          target: "n3",
+          arrows: "end",
+          label: "",
+          color: "ink",
+        },
+      },
+    ],
+  });
+  expect(
+    (
+      await a.query(api.boards.connections, {
+        boardId: board._id,
+        paginationOpts: { numItems: 50, cursor: null },
+      })
+    ).page.map((e) => e.key),
+  ).toEqual(["e1", "e2", "e3"]);
+  await a.mutation(api.itemLabels.remove, { itemId: ids[0]!, labelId });
+  expect(
+    (
+      await a.query(api.boards.connections, {
+        boardId: board._id,
+        paginationOpts: { numItems: 50, cursor: null },
+      })
+    ).page.map((e) => e.key),
+  ).toEqual(["e3"]);
+});

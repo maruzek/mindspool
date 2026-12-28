@@ -113,102 +113,83 @@ function Canvas({
   const selected = useRef(new Set<string>());
   const selectedEdges = useRef(new Set<string>());
   const [dropColumn, setDropColumn] = useState<string>();
-  const mapped = useMemo<Node[]>(
-    () =>
-      layout.elements.map((element) => {
-        const { data, key } = element;
-        const preview =
-          data.type === "item"
-            ? previews.find((p) => p.itemId === data.itemId)
-            : undefined;
-        return {
-          id: key,
-          type: data.type,
-          position: { x: data.x, y: data.y },
-          selected: selected.current.has(key),
-          data:
-            data.type === "item"
-              ? {
-                  card: data,
-                  preview,
-                  open: () => open(data.itemId),
-                  remove: () => submit([{ type: "remove", key }]),
-                  update: (value: typeof data) =>
-                    submit([{ type: "set", key, data: value }]),
-                  connecting: tool === "connect",
-                  disabled,
-                }
-              : data.type === "column"
-                ? {
-                    title: data.title,
-                    width: data.width,
-                    update: (patch: { title?: string; width?: number }) =>
-                      submit([
-                        { type: "set", key, data: { ...data, ...patch } },
-                      ]),
-                    remove: () => submit([{ type: "remove", key }]),
-                    note: () =>
-                      create("note", { x: data.x + 16, y: data.y + 48 }, key),
-                    disabled,
-                    drop: dropColumn === key,
-                  }
-                : {
-                    text: data.text,
-                    update: (text: string) =>
-                      submit([{ type: "set", key, data: { ...data, text } }]),
-                    remove: () => submit([{ type: "remove", key }]),
-                    disabled,
-                  },
-          zIndex: data.type === "column" ? 0 : 1,
-          style: {
-            width: data.width,
-            ...(data.type === "column"
-              ? {
-                  height:
-                    80 +
-                    layout.elements.reduce(
-                      (height, e) =>
-                        height +
-                        (e.data.type === "item" && e.data.columnKey === key
-                          ? cardHeight(
-                              effectiveCard(
-                                e.data,
-                                previews.find(
-                                  (p) =>
-                                    p.itemId ===
-                                    (e.data.type === "item"
-                                      ? e.data.itemId
-                                      : undefined),
-                                ),
-                              ),
-                              Boolean(
-                                previews.find(
-                                  (p) =>
-                                    p.itemId ===
-                                    (e.data.type === "item"
-                                      ? e.data.itemId
-                                      : undefined),
-                                )?.imageUrl,
-                              ),
-                            ) + 16
-                          : 0),
-                      0,
-                    ),
-                }
-              : {}),
-            ...(data.type === "item"
-              ? {
-                  height: cardHeight(
-                    effectiveCard(data, preview),
-                    Boolean(preview?.imageUrl),
-                  ),
-                }
-              : {}),
-          },
-        };
-      }),
-    [layout, previews, open, submit, tool, disabled, create, dropColumn],
+  const previewById = useMemo(
+    () => new Map(previews.map((p) => [p.itemId, p])),
+    [previews],
   );
+  const mapped = useMemo<Node[]>(() => {
+    const columnHeights = new Map<string, number>();
+    for (const e of layout.elements) {
+      if (e.data.type !== "item" || !e.data.columnKey) continue;
+      const itemPreview = previewById.get(e.data.itemId);
+      const added =
+        cardHeight(
+          effectiveCard(e.data, itemPreview),
+          Boolean(itemPreview?.imageUrl),
+        ) + 16;
+      columnHeights.set(
+        e.data.columnKey,
+        (columnHeights.get(e.data.columnKey) ?? 80) + added,
+      );
+    }
+    return layout.elements.map((element) => {
+      const { data, key } = element;
+      const preview =
+        data.type === "item" ? previewById.get(data.itemId) : undefined;
+      return {
+        id: key,
+        type: data.type,
+        position: { x: data.x, y: data.y },
+        selected: selected.current.has(key),
+        data:
+          data.type === "item"
+            ? {
+                card: data,
+                preview,
+                open: () => open(data.itemId),
+                remove: () => submit([{ type: "remove", key }]),
+                update: (value: typeof data) =>
+                  submit([{ type: "set", key, data: value }]),
+                connecting: tool === "connect",
+                disabled,
+              }
+            : data.type === "column"
+              ? {
+                  title: data.title,
+                  width: data.width,
+                  update: (patch: { title?: string; width?: number }) =>
+                    submit([{ type: "set", key, data: { ...data, ...patch } }]),
+                  remove: () => submit([{ type: "remove", key }]),
+                  note: () =>
+                    create("note", { x: data.x + 16, y: data.y + 48 }, key),
+                  disabled,
+                  drop: dropColumn === key,
+                }
+              : {
+                  text: data.text,
+                  update: (text: string) =>
+                    submit([{ type: "set", key, data: { ...data, text } }]),
+                  remove: () => submit([{ type: "remove", key }]),
+                  disabled,
+                },
+        zIndex: data.type === "column" ? 0 : 1,
+        style: {
+          width: data.width,
+          ...(data.type === "column"
+            ? { height: columnHeights.get(key) ?? 80 }
+            : {}),
+          ...(data.type === "item"
+            ? {
+                height: cardHeight(
+                  effectiveCard(data, preview),
+                  Boolean(preview?.imageUrl),
+                ),
+              }
+            : {}),
+        },
+      };
+    });
+  }, [layout, previewById, open, submit, tool, disabled, create, dropColumn]);
   const mappedEdges = useMemo<Edge[]>(
     () =>
       layout.connections.map((connection) => ({
@@ -302,7 +283,7 @@ function Canvas({
             columnAt(
               layout,
               flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }),
-              previews,
+              previewById,
             )?.column.key,
           );
         }
@@ -395,7 +376,7 @@ function Canvas({
           const element = layout.elements.find((e) => e.key === node.id);
           if (!element) return;
           if (element.data.type === "item" && selected.current.size <= 1)
-            submit(moveCard(layout, element, node.position, previews));
+            submit(moveCard(layout, element, node.position, previewById));
           else
             submit(
               groupMove(

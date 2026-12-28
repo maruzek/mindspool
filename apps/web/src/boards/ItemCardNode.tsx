@@ -30,8 +30,10 @@ export function ItemCardContent({
   preview?: BoardPreview;
   open: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
-  const media = Boolean(preview?.imageUrl);
+  const imageUrl = preview?.imageUrl ?? null;
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = imageUrl !== null && failedUrl === imageUrl;
+  const media = Boolean(imageUrl);
   const effective = effectiveCard(card, preview);
   const showImage = media && effective.mode !== "text";
   const showText = !media || effective.mode !== "image";
@@ -48,11 +50,11 @@ export function ItemCardContent({
             </p>
           ) : (
             <img
-              src={preview!.imageUrl!}
+              src={imageUrl!}
               alt={preview?.visualCapture ? preview.title : ""}
               className={`h-full w-full ${preview?.visualCapture ? "object-contain" : "object-cover"}`}
               loading="lazy"
-              onError={() => setFailed(true)}
+              onError={() => setFailedUrl(imageUrl)}
             />
           )}
         </div>

@@ -95,8 +95,9 @@ export const connections = query({
         q.eq("ownerId", board.ownerId).eq("boardId", boardId),
       )
       .paginate(options(paginationOpts));
+    const endpointCache = new Map<string, Promise<boolean>>();
     const eligible = await Promise.all(
-      page.page.map((row) => validConnection(ctx, board, row)),
+      page.page.map((row) => validConnection(ctx, board, row, endpointCache)),
     );
     return {
       ...page,
