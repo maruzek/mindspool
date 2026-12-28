@@ -230,7 +230,37 @@ export function selectedImageContext(
       context.dataUrl = canvas.toDataURL("image/png");
       context.width = canvas.width;
       context.height = canvas.height;
-      context.isAnimationStill = true;
+      const sourceUrl = image.currentSrc || image.src || srcUrl;
+      let isAnimationStill = /^data:image\/(gif|apng)[;,]/i.test(sourceUrl);
+      if (!isAnimationStill && /^data:image\/webp;base64,/i.test(sourceUrl)) {
+        try {
+          const comma = sourceUrl.indexOf(",");
+          const head = atob(sourceUrl.slice(comma + 1, comma + 45));
+          if (
+            head.length >= 21 &&
+            head.slice(0, 4) === "RIFF" &&
+            head.slice(8, 16) === "WEBPVP8X" &&
+            Boolean(head.charCodeAt(20) & 2)
+          )
+            isAnimationStill = true;
+        } catch {
+          /* Malformed data URL falls back to false. */
+        }
+      } else if (!isAnimationStill && /^https?:\/\//i.test(sourceUrl)) {
+        try {
+          const parsed = new URL(sourceUrl);
+          isAnimationStill =
+            /\.(gif|apng)$/i.test(parsed.pathname) ||
+            /^(gif|apng)$/i.test(
+              parsed.searchParams.get("format") ??
+                parsed.searchParams.get("fm") ??
+                "",
+            );
+        } catch {
+          /* Unparseable URL falls back to false. */
+        }
+      }
+      context.isAnimationStill = isAnimationStill;
     } catch {
       /* Tainted images require an extension-origin download with permission. */
     } finally {

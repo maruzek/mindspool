@@ -292,7 +292,7 @@ describe("item previews with labels", () => {
   }
   const opts = { numItems: 10, cursor: null };
 
-  it("returns display fields, at most 3 labels and a capped count", async () => {
+  it("returns display fields, at most 3 labels and the total count", async () => {
     const { alice, itemId } = await labelled(5);
     const page = await alice.query(api.items.list, { paginationOpts: opts });
     const row = page.page.find((item) => item._id === itemId)!;
@@ -301,7 +301,7 @@ describe("item previews with labels", () => {
       captureSource: "web",
     });
     expect(row.labels).toHaveLength(3);
-    expect(row.labelCount).toBe(4);
+    expect(row.labelCount).toBe(5);
     expect(row).not.toHaveProperty("originalUrl");
   });
 

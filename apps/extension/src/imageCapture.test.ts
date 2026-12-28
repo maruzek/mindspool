@@ -72,3 +72,76 @@ it("preserves an unambiguous X post despite profile and attachment links", () =>
     vi.unstubAllGlobals();
   }
 });
+
+function withCanvasImage(src: string, width = 120, height = 90) {
+  document.body.innerHTML = `<img src="${src}">`;
+  const img = document.querySelector("img")!;
+  Object.defineProperty(img, "naturalWidth", { value: width, configurable: true });
+  Object.defineProperty(img, "naturalHeight", { value: height, configurable: true });
+  const getContext = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+  const toDataURL = vi
+    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+    .mockReturnValue("data:image/png;base64,still");
+  return () => {
+    getContext.mockRestore();
+    toDataURL.mockRestore();
+  };
+}
+
+it.each([
+  "https://example.com/photo.png",
+  "https://example.com/photo.jpg",
+  "https://example.com/photo.jpeg",
+  "https://example.com/photo.webp",
+  "data:image/png;base64,iVBORw0KGgo=",
+])("does not flag static same-origin image %s as an animation still", (src) => {
+  const restore = withCanvasImage(src);
+  try {
+    expect(selectedImageContext(src)).toMatchObject({
+      dataUrl: "data:image/png;base64,still",
+      width: 120,
+      height: 90,
+      isAnimationStill: false,
+    });
+  } finally {
+    restore();
+  }
+});
+
+it("flags animated GIF, APNG, and animated WebP data URLs as animation stills", () => {
+  const animatedWebpBytes = new Uint8Array(30);
+  animatedWebpBytes.set(new TextEncoder().encode("RIFF"), 0);
+  animatedWebpBytes.set(new TextEncoder().encode("WEBPVP8X"), 8);
+  animatedWebpBytes[20] = 2; // animation flag
+  const animatedWebpDataUrl = `data:image/webp;base64,${btoa(String.fromCharCode(...animatedWebpBytes))}`;
+  const staticWebpBytes = new Uint8Array(30);
+  staticWebpBytes.set(new TextEncoder().encode("RIFF"), 0);
+  staticWebpBytes.set(new TextEncoder().encode("WEBPVP8X"), 8);
+  staticWebpBytes[20] = 0;
+  const staticWebpDataUrl = `data:image/webp;base64,${btoa(String.fromCharCode(...staticWebpBytes))}`;
+
+  for (const src of [
+    "https://example.com/loop.gif",
+    "https://example.com/loop.gif?v=2",
+    "https://example.com/loop.apng",
+    "https://cdn.example.com/media?format=gif",
+    "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+    animatedWebpDataUrl,
+  ]) {
+    const restore = withCanvasImage(src);
+    try {
+      expect(selectedImageContext(src).isAnimationStill).toBe(true);
+    } finally {
+      restore();
+    }
+  }
+
+  const restoreStatic = withCanvasImage(staticWebpDataUrl);
+  try {
+    expect(selectedImageContext(staticWebpDataUrl).isAnimationStill).toBe(false);
+  } finally {
+    restoreStatic();
+  }
+});

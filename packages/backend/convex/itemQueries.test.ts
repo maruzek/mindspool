@@ -304,6 +304,36 @@ describe("items.search", () => {
     expect(item).not.toHaveProperty("searchText");
     expect(item).not.toHaveProperty("ownerId");
   });
+  it("reports accurate labelCount beyond 4 labels while showing 3 preview labels", async () => {
+    const { alice, save, label, modelLabel } = await setup();
+    const id = await save(alice, "ramen many labels");
+    for (let i = 0; i < 6; i++) {
+      const labelId = await label(alice, `Tag ${i}`);
+      await alice.mutation(api.itemLabels.attach, { itemId: id, labelId });
+    }
+    const [listed] = (
+      await alice.query(api.items.list, { paginationOpts: opts() })
+    ).page;
+    expect(listed?.labels).toHaveLength(3);
+    expect(listed?.labelCount).toBe(6);
+
+    const [searched] = (await search(alice, "ramen")).page;
+    expect(searched?.labels).toHaveLength(3);
+    expect(searched?.labelCount).toBe(6);
+
+    // Adding an unsure label keeps unsure first and deduplicates it from total count.
+    const unsureId = await label(alice, "Uncertain");
+    await modelLabel(id, unsureId, 0.55);
+    const [withUnsure] = (
+      await alice.query(api.items.list, { paginationOpts: opts() })
+    ).page;
+    expect(withUnsure?.labels).toHaveLength(3);
+    expect(withUnsure?.labels[0]).toMatchObject({
+      _id: unsureId,
+      unsure: true,
+    });
+    expect(withUnsure?.labelCount).toBe(7);
+  });
 });
 
 describe("label-scoped list and search", () => {

@@ -443,6 +443,7 @@ export const PREVIEW_PAGE_SIZE = 10;
 /** Most images a detail or preview reads. */
 const DETAIL_IMAGES = 10;
 const PREVIEW_LABELS = 3;
+const PREVIEW_LABEL_COUNT_LIMIT = 200;
 const PREVIEW_RUNS = 3;
 
 function previewItem(item: Doc<"items">) {
@@ -473,8 +474,8 @@ function previewItem(item: Doc<"items">) {
 
 // A page is normally at most PREVIEW_PAGE_SIZE Items, but a reactive range can
 // hold more; all are returned, because the cursor has already moved past them.
-// Each reads at most 4 included
-// links (the fourth only proves overflow), 3 Label documents and 3 runs.
+// Each reads up to PREVIEW_LABEL_COUNT_LIMIT included links for accurate counts,
+// but fetches at most 3 Label documents and 3 runs.
 export async function previewItems(
   ctx: QueryCtx,
   ownerId: string,
@@ -492,7 +493,7 @@ export async function previewItems(
               .eq("itemId", item._id)
               .eq("manualDecision", "include"),
           )
-          .take(PREVIEW_LABELS + 1);
+          .take(PREVIEW_LABEL_COUNT_LIMIT);
         // Unsure labels come first so a row never hides the ones that need a decision.
         const unsureLinks = await ctx.db
           .query("itemLabels")

@@ -47,9 +47,7 @@ export function ItemDetailScreen({
     : undefined;
   const kind = item ? kindOf(item) : "link";
   const meta = item?.sourceMetadata;
-  const images = (item?.imageAssets ?? []).flatMap((asset) =>
-    asset.kind === "external" ? [asset.url] : [],
-  );
+  const images = item?.images ?? [];
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <View
