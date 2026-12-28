@@ -21,22 +21,45 @@ const page = (revision: number, done = true) => ({
   continueCursor: done ? "done" : "next",
 });
 it("publishes only after every element and connection page has the same revision", async () => {
-  let finish!: (value: ReturnType<typeof page>) => void;
+  let finishConnections!: (value: ReturnType<typeof page>) => void;
   state.client.query
     .mockResolvedValueOnce(page(0, false))
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finish = resolve;
+          finishConnections = resolve;
         }),
     )
     .mockResolvedValueOnce(page(0));
   const { result } = renderHook(() => useBoardLayout("board" as never));
-  await waitFor(() => expect(state.client.query).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(state.client.query).toHaveBeenCalledTimes(3));
   expect(result.current.layout).toBeUndefined();
-  finish(page(0));
+  finishConnections(page(0));
   await waitFor(() => expect(result.current.layout?.revision).toBe(0));
   expect(state.client.query).toHaveBeenCalledTimes(3);
+});
+it("loads elements and connections in parallel", async () => {
+  let finishElements!: (value: ReturnType<typeof page>) => void;
+  let finishConnections!: (value: ReturnType<typeof page>) => void;
+  state.client.query
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishElements = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishConnections = resolve;
+        }),
+    );
+  const { result } = renderHook(() => useBoardLayout("board" as never));
+  await waitFor(() => expect(state.client.query).toHaveBeenCalledTimes(2));
+  expect(result.current.layout).toBeUndefined();
+  finishElements(page(0));
+  finishConnections(page(0));
+  await waitFor(() => expect(result.current.layout?.revision).toBe(0));
 });
 it("rejects torn reads and keeps the complete prior snapshot for retry", async () => {
   state.client.query.mockResolvedValue(page(0));

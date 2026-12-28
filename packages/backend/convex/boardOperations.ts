@@ -244,6 +244,8 @@ export const apply = mutation({
             existing.data.membership === token
           )
             continue;
+          if (existing.data.type === "item" && existing.data.columnKey)
+            columns.add(existing.data.columnKey);
           await removeElement(ctx, existing, touchedConnections);
         }
         if (!(await membershipToken(ctx, board, op.itemId)))

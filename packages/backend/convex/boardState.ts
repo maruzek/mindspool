@@ -4,15 +4,17 @@ import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-export async function validElement(
+import { layoutColumns } from "./boardColumns";
+
+export async function validItemElement(
   ctx: QueryCtx,
   board: Doc<"boards">,
   element: Doc<"boardElements">,
-) {
-  if (element.data.type !== "item") return true;
+): Promise<Doc<"items"> | null> {
+  if (element.data.type !== "item") return null;
   const item = await ctx.db.get(element.data.itemId);
   if (!item || item.ownerId !== board.ownerId || !isNormalItem(item))
-    return false;
+    return null;
   const link = await ctx.db
     .query("itemLabels")
     .withIndex("by_owner_pair", (q) =>
@@ -22,31 +24,54 @@ export async function validElement(
         .eq("labelId", board.labelId),
     )
     .unique();
-  return (
-    link?.manualDecision === "include" &&
+  return link?.manualDecision === "include" &&
     element.data.membership === `${link._id}:${link.boardGeneration ?? 0}`
-  );
+    ? item
+    : null;
 }
-export async function validConnection(
+
+export async function validElement(
   ctx: QueryCtx,
   board: Doc<"boards">,
-  edge: Doc<"boardConnections">,
+  element: Doc<"boardElements">,
 ) {
-  for (const key of [edge.source, edge.target]) {
+  if (element.data.type !== "item") return true;
+  return (await validItemElement(ctx, board, element)) !== null;
+}
+
+async function validEndpointKey(
+  ctx: QueryCtx,
+  board: Doc<"boards">,
+  key: string,
+  cache?: Map<string, Promise<boolean>>,
+) {
+  const cached = cache?.get(key);
+  if (cached) return cached;
+  const check = (async () => {
     const element = await ctx.db
       .query("boardElements")
       .withIndex("by_owner_board_key", (q) =>
         q.eq("ownerId", board.ownerId).eq("boardId", board._id).eq("key", key),
       )
       .unique();
-    if (
-      !element ||
-      element.data.type !== "item" ||
-      !(await validElement(ctx, board, element))
-    )
-      return false;
-  }
-  return true;
+    if (!element || element.data.type !== "item") return false;
+    return validElement(ctx, board, element);
+  })();
+  cache?.set(key, check);
+  return check;
+}
+
+export async function validConnection(
+  ctx: QueryCtx,
+  board: Doc<"boards">,
+  edge: Doc<"boardConnections">,
+  cache?: Map<string, Promise<boolean>>,
+) {
+  const [sourceOk, targetOk] = await Promise.all([
+    validEndpointKey(ctx, board, edge.source, cache),
+    validEndpointKey(ctx, board, edge.target, cache),
+  ]);
+  return sourceOk && targetOk;
 }
 export async function invalidateMembership(
   ctx: MutationCtx,
@@ -108,7 +133,16 @@ export async function cleanupItemBoards(
       .take(20);
     for (const edge of [...edges, ...targets]) await ctx.db.delete(edge._id);
     if (edges.length === 20 || targets.length === 20) more = true;
-    else await ctx.db.delete(element._id);
+    else {
+      await ctx.db.delete(element._id);
+      if (board && element.data.type === "item" && element.data.columnKey)
+        await layoutColumns(
+          ctx,
+          board,
+          new Set([element.data.columnKey]),
+          new Set(),
+        );
+    }
     if (board)
       await ctx.db.patch(board._id, {
         revision: board.revision + 1,

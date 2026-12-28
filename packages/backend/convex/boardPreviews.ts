@@ -3,7 +3,7 @@ import { query } from "./_generated/server";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { ownedBoard } from "./boards";
-import { validElement } from "./boardState";
+import { validItemElement } from "./boardState";
 import { invalid } from "./boardValidators";
 import { imageUrls } from "./itemImages";
 import { sourceKindOf } from "./itemState";
@@ -32,16 +32,19 @@ export async function previewItem(ctx: QueryCtx, item: Doc<"items">) {
         .eq("manualDecision", "include"),
     )
     .take(4);
-  const labels = [];
-  for (const link of links) {
-    const label = await ctx.db.get(link.labelId);
-    if (label?.ownerId === item.ownerId)
-      labels.push({
-        id: label._id,
-        name: label.name,
-        unsure: Boolean(link.unsure),
-      });
-  }
+  const resolvedLabels = await Promise.all(
+    links.map(async (link) => {
+      const label = await ctx.db.get(link.labelId);
+      return label?.ownerId === item.ownerId
+        ? {
+            id: label._id,
+            name: label.name,
+            unsure: Boolean(link.unsure),
+          }
+        : null;
+    }),
+  );
+  const labels = resolvedLabels.filter((label) => label !== null);
   return {
     ...(item.visualCapture
       ? {
@@ -87,23 +90,22 @@ export const placed = query({
   handler: async (ctx, { boardId, keys }) => {
     const board = await ownedBoard(ctx, boardId);
     if (keys.length > 20) invalid("Preview batch exceeds 20");
-    const result = [];
-    for (const key of new Set(keys)) {
-      const element = await ctx.db
-        .query("boardElements")
-        .withIndex("by_owner_board_key", (q) =>
-          q.eq("ownerId", board.ownerId).eq("boardId", boardId).eq("key", key),
-        )
-        .unique();
-      if (
-        element?.data.type !== "item" ||
-        !(await validElement(ctx, board, element))
-      )
-        continue;
-      result.push(
-        await previewItem(ctx, (await ctx.db.get(element.data.itemId))!),
-      );
-    }
-    return result;
+    const previews = await Promise.all(
+      Array.from(new Set(keys), async (key) => {
+        const element = await ctx.db
+          .query("boardElements")
+          .withIndex("by_owner_board_key", (q) =>
+            q
+              .eq("ownerId", board.ownerId)
+              .eq("boardId", boardId)
+              .eq("key", key),
+          )
+          .unique();
+        if (!element) return null;
+        const item = await validItemElement(ctx, board, element);
+        return item ? previewItem(ctx, item) : null;
+      }),
+    );
+    return previews.filter((item) => item !== null);
   },
 });

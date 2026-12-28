@@ -388,3 +388,73 @@ it("keeps one item's layout independent across labels and refuses expired stale 
     "changed",
   );
 });
+
+it("relayouts the old column when place replaces a stale placement before cleanup", async () => {
+  const { a, board, itemId, labelId } = await setup();
+  const secondId = await a.mutation(api.items.create, {
+    inputType: "text",
+    originalInput: "Second",
+    captureKey: "second",
+    captureSource: "web",
+  });
+  await a.mutation(api.boardOperations.apply, {
+    boardId: board._id,
+    expectedRevision: 0,
+    session: "stale",
+    sequence: 1,
+    operations: [
+      {
+        type: "set",
+        key: "column",
+        data: { type: "column", title: "Stack", x: 100, y: 200, width: 400 },
+      },
+      {
+        type: "place",
+        key: "first",
+        itemId,
+        x: 116,
+        y: 248,
+        columnKey: "column",
+        order: 0,
+      },
+      {
+        type: "place",
+        key: "second",
+        itemId: secondId,
+        x: 116,
+        y: 384,
+        columnKey: "column",
+        order: 1,
+      },
+    ],
+  });
+  // Invalidate the first card's membership and re-attach before cleanup runs.
+  await a.mutation(api.itemLabels.remove, { itemId, labelId });
+  await a.mutation(api.itemLabels.attach, { itemId, labelId });
+  const latest = await a.query(api.boards.get, { boardId: board._id });
+  const ack = await a.mutation(api.boardOperations.apply, {
+    boardId: board._id,
+    expectedRevision: latest.revision,
+    session: "stale",
+    sequence: 2,
+    operations: [{ type: "place", key: "first-new", itemId, x: 700, y: 100 }],
+  });
+  expect(ack.elements?.find((e) => e.key === "second")?.data).toMatchObject({
+    columnKey: "column",
+    order: 0,
+    x: 116,
+    y: 248,
+  });
+  const elements = (
+    await a.query(api.boards.elements, {
+      boardId: board._id,
+      paginationOpts: { numItems: 50, cursor: null },
+    })
+  ).page;
+  expect(elements.find((e) => e.key === "second")?.data).toMatchObject({
+    columnKey: "column",
+    order: 0,
+    x: 116,
+    y: 248,
+  });
+});

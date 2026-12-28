@@ -1,4 +1,4 @@
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ItemCardContent } from "./ItemCardNode";
 afterEach(cleanup);
@@ -24,7 +24,7 @@ it.each(["free", "column", "resized"])(
           title: "Long design",
           body: "",
           imageUrl: "https://stored.example/visual",
-          source: "web",
+          source: "web" as const,
           originalUrl: "https://source.example",
           hasText: false,
           labels: [],
@@ -111,4 +111,54 @@ it("offers a separate original-link action without opening the inspector", () =>
   expect(link.getAttribute("target")).toBe("_blank");
   link.click();
   expect(open).not.toHaveBeenCalled();
+});
+
+it("resets image failure state when preview.imageUrl changes", () => {
+  const card = {
+    type: "item" as const,
+    itemId: "item" as never,
+    membership: "one",
+    x: 0,
+    y: 0,
+    width: 300,
+    imageHeight: 200,
+    textHeight: 120,
+    mode: "combined" as const,
+  };
+  const basePreview = {
+    itemId: "item" as never,
+    title: "Image card",
+    body: "Caption",
+    source: "web" as const,
+    originalUrl: null,
+    hasText: true,
+    labels: [],
+  };
+  const { rerender } = render(
+    <ItemCardContent
+      card={card}
+      preview={{ ...basePreview, imageUrl: "https://example.com/expired.png" }}
+      open={vi.fn()}
+    />,
+  );
+  const firstImg = document.querySelector("img");
+  expect(firstImg?.getAttribute("src")).toBe("https://example.com/expired.png");
+  fireEvent.error(firstImg!);
+  expect(screen.getByText("Image unavailable")).toBeTruthy();
+  expect(document.querySelector("img")).toBeNull();
+
+  rerender(
+    <ItemCardContent
+      card={card}
+      preview={{
+        ...basePreview,
+        imageUrl: "https://example.com/refreshed.png",
+      }}
+      open={vi.fn()}
+    />,
+  );
+  expect(screen.queryByText("Image unavailable")).toBeNull();
+  expect(document.querySelector("img")?.getAttribute("src")).toBe(
+    "https://example.com/refreshed.png",
+  );
 });

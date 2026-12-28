@@ -205,7 +205,7 @@ export function BoardEditor({
         canvas.current?.locate(existing.key);
         return;
       }
-      const target = columnAt(draft, point, previews);
+      const target = columnAt(draft, point, previewMap);
       session.submit([
         ...(target
           ? reorderForInsertion(draft, target.column.key, target.order)
@@ -221,7 +221,7 @@ export function BoardEditor({
         },
       ]);
     },
-    [draft, session, previews],
+    [draft, session, previewMap],
   );
   const open = useCallback(
     (itemId: string) =>
