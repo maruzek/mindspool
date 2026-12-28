@@ -203,7 +203,7 @@ export function browserVisualCapture(getToken: () => Promise<string | null>) {
           dataUrl: local.dataUrl,
           width: local.width,
           height: local.height,
-          isAnimationStill: true,
+          isAnimationStill: Boolean(local.isAnimationStill),
         };
       const source = await downloadImage(target.srcUrl, (origin) =>
         browser.permissions.contains({ origins: [`${origin}/*`] }),
